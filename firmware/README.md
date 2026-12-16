@@ -1,0 +1,1 @@
+Prototype only: S3 AP PRIVA-HUB password priva1234 IP 192.168.4.1; C3 active-low relay GPIO5. Unauthenticated ESP-NOW broadcast, no acknowledgement. Use only safe isolated low-voltage test loads.
