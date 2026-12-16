@@ -155,7 +155,7 @@ button,input{font:inherit}button{border:1px solid #555;background:#242424;color:
 <section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva avatar with glasses and thoughtful pose"><img id="priva-avatar" src="__HOME_AVATAR__" alt="Priva original smart home avatar" style="width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 16px 20px #5555)"></div><h1>Priva Smart Home</h1><p>Local-first home control dashboard</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
 <div class="card"><div class="row"><h2>Smart Home</h2><span class="muted">Not connected</span></div><p>Connect to PRIVA-HUB Wi-Fi and set hub IP to 192.168.4.1 in Settings. Relay 1 commands are local and do not need an AI API. ACK confirms the C3 GPIO command, not actual mains power.</p><label for="relay-node">Node</label><select id="relay-node" style="background:#242424;color:white;padding:10px;border-radius:12px"><option value="1">Node 1</option><option value="2">Node 2</option><option value="3">Node 3</option><option value="4">Node 4</option><option value="5">Node 5</option><option value="6">Node 6</option><option value="7">Node 7</option><option value="8">Node 8</option></select> <button onclick="sendRelay(true)">Relay ON</button> <button onclick="sendRelay(false)">Relay OFF</button> <button onclick="refreshNodes()">Check nodes</button><p id="node-status" class="muted"></p><p id="relay-message" class="muted" aria-live="polite"></p></div>
 <div class="card"><h2>Local Commands</h2><div id="chatlog" style="max-height:230px;overflow:auto;white-space:pre-wrap;color:#ddd;padding:8px">Type relay on or relay off to control the local hub.</div><input id="chatinput" maxlength="500" placeholder="Type relay on or relay off"><button onclick="chatSend()">Send</button></div><div class="card"><h2>Voice Relay Control</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; Microphone speech recognition supports simple relay commands. No AI API is required.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242424;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button> <button onclick="listenPriva()">🎙 Listen</button><p id="heard" class="muted"></p></div></section>
-<section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Offline rooms</h2><p>Save room names locally. Relay switching remains disabled until an ESP32 hub is connected.</p><input id="roomname" maxlength="32" placeholder="Room name"><button onclick="addRoom()">Add room</button><p id="roommsg" class="muted"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Local hub control uses ESP32-S3 HTTP and ESP-NOW relay nodes. Commands report acknowledgement from the target relay node when received. Do not use for safety-critical loads.</p></div></section>
+<section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Room and Node Setup</h2><p>Give each room a name and assign ESP32-C3 Node 1–8. Room names and mappings stay on this phone. Each node currently controls one relay.</p><input id="roomname" maxlength="32" placeholder="Room name, e.g. Bedroom"><label for="roomnode">ESP32 Relay Node</label><select id="roomnode" style="background:#242424;color:white;border:1px solid #555;border-radius:12px;padding:12px;margin:10px 0"></select> <button class="primary" onclick="addRoom()">Add Room</button><p id="roommsg" class="muted" aria-live="polite"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Use PRIVA-HUB Wi-Fi. Acknowledgements confirm a node processed the GPIO command, not that the electrical appliance changed state. Do not use for safety-critical loads.</p><button onclick="refreshRoomStatus()">Refresh Node Status</button><p id="rooms-hub-status" class="muted"></p></div></section>
 <section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>Avatars</h2><p>Home: thumbs-up, Listening: victory sign, Thinking: finger to cheek. No AI API key needed for relay control.</p></div></section>
 <div class="foot">Designed by Arpan Bariya</div></main>
 <nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
@@ -172,9 +172,56 @@ function speakPriva(){const lang=document.getElementById('voice-lang').value;con
 function tab(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
 function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x}
 document.getElementById('hub').value=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
-function getRooms(){try{const a=JSON.parse(localStorage.getItem('priva_rooms')||'[]');return Array.isArray(a)?a.filter(x=>typeof x==='string').slice(0,20):[]}catch(e){return []}}
-function renderRooms(){const el=document.getElementById('roomlist');el.textContent='';const rooms=getRooms();if(!rooms.length){el.textContent='No rooms added yet';return}rooms.forEach((name,i)=>{const row=document.createElement('div');row.className='card';const label=document.createElement('strong');label.textContent=name;const btn=document.createElement('button');btn.textContent='Remove';btn.onclick=()=>{const a=getRooms();a.splice(i,1);localStorage.setItem('priva_rooms',JSON.stringify(a));renderRooms()};row.append(label,document.createTextNode('  '),btn);el.appendChild(row)})}
-function addRoom(){const input=document.getElementById('roomname');const name=input.value.trim();const msg=document.getElementById('roommsg');const a=getRooms();if(!name){msg.textContent='Enter a room name';return}if(a.length>=20){msg.textContent='Maximum 20 rooms';return}if(a.some(x=>x.toLowerCase()===name.toLowerCase())){msg.textContent='Room already exists';return}a.push(name);localStorage.setItem('priva_rooms',JSON.stringify(a));input.value='';msg.textContent='Room saved offline';renderRooms()}
+function getRooms(){
+  try{
+    const stored=JSON.parse(localStorage.getItem('priva_rooms_v2')||'null');
+    if(Array.isArray(stored))return stored.filter(x=>x&&typeof x.name==='string'&&Number.isInteger(x.node)&&x.node>=1&&x.node<=8).slice(0,8);
+    const legacy=JSON.parse(localStorage.getItem('priva_rooms')||'[]');
+    return Array.isArray(legacy)?legacy.filter(x=>typeof x==='string').slice(0,8).map((name,i)=>({name,node:i+1})):[];
+  }catch(e){return []}
+}
+function saveRooms(rooms){localStorage.setItem('priva_rooms_v2',JSON.stringify(rooms))}
+function setupRoomNodes(){
+  const select=document.getElementById('roomnode');
+  for(let n=1;n<=8;n++){const opt=document.createElement('option');opt.value=n;opt.textContent='Node '+n;select.appendChild(opt)}
+}
+function renderRooms(){
+  const el=document.getElementById('roomlist');el.textContent='';
+  const rooms=getRooms();if(!rooms.length){el.textContent='No rooms added yet';return}
+  rooms.forEach((room,i)=>{
+    const card=document.createElement('div');card.className='card';
+    const header=document.createElement('div');header.className='row';
+    const title=document.createElement('strong');title.textContent=room.name;
+    const node=document.createElement('span');node.className='muted';node.textContent='Node '+room.node;
+    header.append(title,node);card.appendChild(header);
+    const status=document.createElement('p');status.className='muted';status.setAttribute('aria-live','polite');status.textContent='Not checked';
+    const on=document.createElement('button');on.textContent='ON';on.onclick=()=>roomRelay(room.node,true,status);
+    const off=document.createElement('button');off.textContent='OFF';off.onclick=()=>roomRelay(room.node,false,status);
+    const remove=document.createElement('button');remove.textContent='Remove';
+    remove.onclick=()=>{const a=getRooms();a.splice(i,1);saveRooms(a);renderRooms()};
+    card.append(on,document.createTextNode(' '),off,document.createTextNode(' '),remove,status);el.appendChild(card)
+  })
+}
+function roomRelay(node,enabled,status){
+  const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
+  if(!window.PrivaVoice){status.textContent='Local relay bridge unavailable';return}
+  status.textContent='Sending to Node '+node+'...';setPose('thinking');
+  setTimeout(()=>{status.textContent=PrivaVoice.relay(host,node,enabled);setPose('home')},30)
+}
+function addRoom(){
+  const input=document.getElementById('roomname'),node=Number(document.getElementById('roomnode').value);
+  const name=input.value.trim(),msg=document.getElementById('roommsg'),rooms=getRooms();
+  if(!name){msg.textContent='Enter a room name';return}
+  if(rooms.length>=8){msg.textContent='Maximum 8 nodes in this version';return}
+  if(rooms.some(x=>x.name.toLowerCase()===name.toLowerCase())){msg.textContent='Room name already exists';return}
+  if(rooms.some(x=>x.node===node)){msg.textContent='Node '+node+' already assigned to another room';return}
+  rooms.push({name,node});saveRooms(rooms);input.value='';msg.textContent=name+' mapped to Node '+node;renderRooms()
+}
+function refreshRoomStatus(){
+  const p=document.getElementById('rooms-hub-status');const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
+  p.textContent='Checking...';setTimeout(()=>{p.textContent=PrivaVoice.nodeStatus(host)},30)
+}
+setupRoomNodes();
 renderRooms();
 </script></body></html>
         """.trimIndent()
