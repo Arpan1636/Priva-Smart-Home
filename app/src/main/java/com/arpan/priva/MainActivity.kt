@@ -48,7 +48,39 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         recognizer?.startListening(i)
     }
     override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) speech?.language = Locale.forLanguageTag("hi-IN") }
+    private val hubPrefs by lazy { getSharedPreferences("priva_hub_access", MODE_PRIVATE) }
     inner class VoiceBridge {
+        @JavascriptInterface fun saveHubToken(token: String): String {
+            val t=token.trim()
+            if(!t.matches(Regex("[0-9a-fA-F]{32}"))) return "Enter the 32-character Hub Token from Serial Monitor"
+            hubPrefs.edit().putString("token",t).apply()
+            return "Hub Token saved on this phone"
+        }
+        private fun authorize(c: HttpURLConnection) {
+            c.setRequestProperty("X-Priva-Token",hubPrefs.getString("token","") ?: "")
+        }
+        @JavascriptInterface fun updateHubAP(host: String, ssid: String, password: String): String {
+            if(!validIP(host))return "Invalid Hub IP"
+            if(ssid.isBlank()||ssid.length>32||password.length !in 12..63)
+                return "SSID required and password must have 12-63 characters"
+            return try{
+                val c=URL("http://" + host + "/api/wifi").openConnection() as HttpURLConnection
+                c.requestMethod="POST"
+                c.doOutput=true
+                c.connectTimeout=2500
+                c.readTimeout=4000
+                authorize(c)
+                c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
+                val payload="ssid="+java.net.URLEncoder.encode(ssid,"UTF-8")+
+                    "&password="+java.net.URLEncoder.encode(password,"UTF-8")
+                try{
+                    c.outputStream.use{it.write(payload.toByteArray(Charsets.UTF_8))}
+                    if(c.responseCode==200) "Hub Wi-Fi saved; reconnect phone after Hub restarts"
+                    else "Hub rejected change: HTTP " + c.responseCode
+                }finally{c.disconnect()}
+            }catch(_:Exception){"Wi-Fi update failed: Hub unreachable"}
+        }
+
         @JavascriptInterface fun listen(lang: String) { runOnUiThread { startListening(lang) } }
         private fun validIP(host: String): Boolean {
             val octets = host.split(".")
@@ -65,6 +97,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val url = URL("http://" + host + "/api/relay?node=" + node +
                     "&id=" + relayId + "&state=" + (if (enabled) "1" else "0"))
                 val connection = url.openConnection() as HttpURLConnection
+                authorize(connection)
                 connection.connectTimeout = 2000
                 connection.readTimeout = 4000
                 try {
@@ -85,6 +118,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (!validIP(host)) return "Invalid hub IP"
             return try {
                 val connection = URL("http://" + host + "/api/status").openConnection() as HttpURLConnection
+                authorize(connection)
                 connection.connectTimeout = 2000
                 connection.readTimeout = 2500
                 try {
@@ -109,6 +143,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             if (!validIP(host)) return "{\"error\":\"Invalid hub IP\"}"
             return try {
                 val connection = URL("http://" + host + "/api/status").openConnection() as HttpURLConnection
+                authorize(connection)
                 connection.connectTimeout = 1600
                 connection.readTimeout = 2200
                 try {
@@ -178,7 +213,7 @@ button,input{font:inherit}button{border:1px solid #555;background:#242424;color:
 <div class="card"><div class="row"><h2>Smart Home</h2><span id="hub-connection" class="muted">Checking connection</span></div><p>Connect to PRIVA-HUB Wi-Fi and set hub IP to 192.168.4.1 in Settings. Relay 1 commands are local and do not need an AI API. ACK confirms the C3 GPIO command, not actual mains power.</p><label for="relay-node">Node</label><select id="relay-node" style="background:#242424;color:white;padding:10px;border-radius:12px"><option value="1">Node 1</option><option value="2">Node 2</option><option value="3">Node 3</option><option value="4">Node 4</option><option value="5">Node 5</option><option value="6">Node 6</option><option value="7">Node 7</option><option value="8">Node 8</option></select> <label for="relay-id">Relay</label><select id="relay-id" style="background:#242424;color:white;padding:10px;border-radius:12px"><option value="1">Relay 1</option><option value="2">Relay 2</option><option value="3">Relay 3</option><option value="4">Relay 4</option></select> <button onclick="sendRelay(true)">Relay ON</button> <button onclick="sendRelay(false)">Relay OFF</button> <button onclick="refreshNodes()">Check nodes</button><p id="node-status" class="muted"></p><p id="relay-message" class="muted" aria-live="polite"></p></div>
 <div class="card"><h2>Local Commands</h2><div id="chatlog" style="max-height:230px;overflow:auto;white-space:pre-wrap;color:#ddd;padding:8px">Type relay on or relay off to control the local hub.</div><input id="chatinput" maxlength="500" placeholder="Type relay on or relay off"><button onclick="chatSend()">Send</button></div><div class="card"><h2>Voice Relay Control</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; Microphone speech recognition supports simple relay commands. No AI API is required.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242424;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button> <button onclick="listenPriva()">🎙 Listen</button><p id="heard" class="muted"></p></div></section>
 <section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Room and Node Setup</h2><p>Give each room a name and assign ESP32-C3 Node 1–8. Room names and mappings stay on this phone. Each node can control up to four relays. Configure relay pins in ESP32 firmware.</p><input id="roomname" maxlength="32" placeholder="Room name, e.g. Bedroom"><label for="roomnode">ESP32 Relay Node</label><select id="roomnode" style="background:#242424;color:white;border:1px solid #555;border-radius:12px;padding:12px;margin:10px 0"></select> <button class="primary" onclick="addRoom()">Add Room</button><p id="roommsg" class="muted" aria-live="polite"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Use PRIVA-HUB Wi-Fi. Acknowledgements confirm a node processed the GPIO command, not that the electrical appliance changed state. Do not use for safety-critical loads.</p><button onclick="refreshRoomStatus()">Refresh Node Status</button><div id="discovered-nodes"></div><p id="rooms-hub-status" class="muted"></p></div></section>
-<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button> <button onclick="checkConnection()">Check Connection</button><p id="connection-diagnostics" class="muted">Local connection status not checked</p><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>Avatars</h2><p>Home: thumbs-up, Listening: victory sign, Thinking: finger to cheek. No AI API key needed for relay control.</p></div></section>
+<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button> <button onclick="checkConnection()">Check Connection</button><p class="muted">Hub Token: read 32 characters from S3 Serial Monitor after flashing. Token is private.</p><input id="hub-token" type="password" maxlength="32" placeholder="Hub Token"><button onclick="saveHubAccess()">Save Token</button><h2>Hub Wi-Fi Configuration</h2><p class="muted">Changes the Hub Wi-Fi name/password only. After saving, the Hub restarts. This does not configure home router Wi-Fi.</p><input id="hub-ap-name" maxlength="32" placeholder="New Hub Wi-Fi Name"><input id="hub-ap-pass" type="password" maxlength="63" placeholder="New Wi-Fi password (12+ characters)"><button onclick="saveHubWifi()">Update Hub Wi-Fi</button><p id="connection-diagnostics" class="muted">Local connection status not checked</p><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>Avatars</h2><p>Home: thumbs-up, Listening: victory sign, Thinking: finger to cheek. No AI API key needed for relay control.</p></div></section>
 <div class="foot">Designed by Arpan Bariya</div></main>
 <nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
 <script>
@@ -269,6 +304,21 @@ function renameRoom(index){
   const name=newName.trim().slice(0,32);
   if(!name||rooms.some((x,i)=>i!==index&&x.name.toLowerCase()===name.toLowerCase()))return;
   room.name=name;saveRooms(rooms);renderRooms()
+}
+function saveHubAccess(){
+  const entry=document.getElementById('hub-token');
+  const result=PrivaVoice.saveHubToken(entry.value);entry.value='';
+  document.getElementById('connection-diagnostics').textContent=result;
+  checkConnection()
+}
+function saveHubWifi(){
+  const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
+  const ssid=document.getElementById('hub-ap-name').value.trim();
+  const field=document.getElementById('hub-ap-pass'),password=field.value;
+  field.value='';
+  const info=document.getElementById('connection-diagnostics');
+  info.textContent='Saving Hub Wi-Fi...';
+  setTimeout(()=>{info.textContent=PrivaVoice.updateHubAP(host,ssid,password)},50)
 }
 function checkConnection(){
   const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';

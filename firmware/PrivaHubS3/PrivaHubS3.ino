@@ -2,12 +2,44 @@
 #include <WebServer.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <Preferences.h>
+#include <esp_system.h>
 
 static const int CHANNEL = 6;
 static const int MAX_NODES = 8;
 static const int MAX_RELAYS = 4;
 static const uint8_t broadcastMac[6] = {255,255,255,255,255,255};
 WebServer server(80);
+Preferences config;
+String hubToken, apName, apPassword;
+unsigned long rebootAt = 0;
+String generateToken(){
+  char value[33];
+  snprintf(value,sizeof(value),"%08lx%08lx%08lx%08lx",
+    (unsigned long)esp_random(),(unsigned long)esp_random(),
+    (unsigned long)esp_random(),(unsigned long)esp_random());
+  return String(value);
+}
+bool requireAuth(){
+  String token=server.header("X-Priva-Token");
+  uint8_t diff=token.length()==hubToken.length()?0:1;
+  if(token.length()==hubToken.length())
+    for(size_t i=0;i<hubToken.length();i++) diff|=token[i]^hubToken[i];
+  if(diff==0)return true;
+  server.send(401,"application/json","{\"error\":\"Invalid Hub Token\"}");
+  return false;
+}
+void setAccessPoint(){
+  if(!requireAuth())return;
+  String name=server.arg("ssid"),password=server.arg("password");
+  if(name.length()<1||name.length()>32||password.length()<12||password.length()>63){
+    server.send(400,"application/json","{\"error\":\"SSID 1-32 chars, password 12-63 chars\"}");
+    return;
+  }
+  config.putString("ssid",name);config.putString("pass",password);
+  server.send(200,"application/json","{\"saved\":true,\"restart\":true}");
+  rebootAt=millis()+1500;
+}
 
 // Same packet format on ESP32-S3 hub and ESP32-C3 nodes.
 struct __attribute__((packed)) Packet {
@@ -40,6 +72,7 @@ void onPacket(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
 }
 
 void status() {
+  if(!requireAuth())return;
   String out = "{\"hub\":true,\"nodes\":[";
   for (int n=1; n<=MAX_NODES; n++) {
     if (n>1) out += ",";
@@ -54,6 +87,7 @@ void status() {
   server.send(200, "application/json", out);
 }
 void control() {
+  if(!requireAuth())return;
   int node = server.arg("node").toInt();
   int relay = server.arg("id").toInt();
   if (node < 1 || node > MAX_NODES || relay < 1 || relay > MAX_RELAYS ||
@@ -84,8 +118,14 @@ void control() {
 void setup() {
   Serial.begin(115200);
   for (int n=0;n<=MAX_NODES;n++) for(int r=0;r<=MAX_RELAYS;r++) knownState[n][r]=-1;
+  config.begin("priva",false);
+  hubToken=config.getString("token","");
+  if(hubToken.length()!=32){hubToken=generateToken();config.putString("token",hubToken);}
+  apName=config.getString("ssid","PRIVA-HUB");
+  apPassword=config.getString("pass","priva1234");
+  Serial.println("PRIVA HUB TOKEN (private): "+hubToken);
   WiFi.mode(WIFI_AP_STA);
-  if (!WiFi.softAP("PRIVA-HUB", "priva1234", CHANNEL)) Serial.println("AP failed");
+  if(!WiFi.softAP(apName.c_str(),apPassword.c_str(),CHANNEL)) Serial.println("AP failed");
   esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() != ESP_OK) { Serial.println("ESP-NOW failed"); return; }
   esp_now_register_recv_cb(onPacket);
@@ -94,9 +134,12 @@ void setup() {
   peer.channel = CHANNEL;
   peer.encrypt = false;
   esp_now_add_peer(&peer);
+  const char* headers[]={"X-Priva-Token"};
+  server.collectHeaders(headers,1);
   server.on("/api/status", HTTP_GET, status);
+  server.on("/api/wifi", HTTP_POST, setAccessPoint);
   server.on("/api/relay", HTTP_GET, control);
   server.begin();
   Serial.println("PRIVA-HUB 192.168.4.1 started");
 }
-void loop() { server.handleClient(); }
+void loop() { server.handleClient(); if(rebootAt && (long)(millis()-rebootAt)>=0) ESP.restart(); }
