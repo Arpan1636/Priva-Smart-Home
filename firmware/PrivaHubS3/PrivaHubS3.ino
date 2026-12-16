@@ -5,6 +5,7 @@
 
 static const int CHANNEL = 6;
 static const int MAX_NODES = 8;
+static const int MAX_RELAYS = 4;
 static const uint8_t broadcastMac[6] = {255,255,255,255,255,255};
 WebServer server(80);
 
@@ -12,27 +13,28 @@ WebServer server(80);
 struct __attribute__((packed)) Packet {
   uint8_t kind;   // 1=command, 2=ack, 3=heartbeat
   uint8_t node;   // 1..8
-  uint8_t relay;  // currently relay #1 per node
+  uint8_t relay;  // 1..4
   uint8_t state;  // 0=off, 1=on
   uint32_t seq;
 };
 volatile uint32_t lastAckSeq = 0;
-volatile uint8_t lastAckNode = 0, lastAckState = 0;
+volatile uint8_t lastAckNode = 0, lastAckRelay = 0, lastAckState = 0;
 uint32_t nextSequence = 1;
 volatile unsigned long seenAt[MAX_NODES + 1] = {};
-volatile int knownState[MAX_NODES + 1];
+volatile int knownState[MAX_NODES + 1][MAX_RELAYS + 1];
 
 void onPacket(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   if (len != (int)sizeof(Packet) || !info) return;
   Packet msg;
   memcpy(&msg, data, sizeof(msg));
-  if ((msg.kind != 2 && msg.kind != 3) || msg.node < 1 || msg.node > MAX_NODES || msg.relay != 1 || msg.state > 1) return;
+  if ((msg.kind != 2 && msg.kind != 3) || msg.node < 1 || msg.node > MAX_NODES || msg.relay < 1 || msg.relay > MAX_RELAYS || msg.state > 1) return;
   // Track heartbeat or acknowledgement even if no button has been pressed.
   seenAt[msg.node] = millis();
-  knownState[msg.node] = msg.state;
+  knownState[msg.node][msg.relay] = msg.state;
   if (msg.kind != 2) return;
   // Callback runs on the Wi-Fi task: keep it short.
   lastAckNode = msg.node;
+  lastAckRelay = msg.relay;
   lastAckState = msg.state;
   lastAckSeq = msg.seq; // write this last
 }
@@ -43,19 +45,23 @@ void status() {
     if (n>1) out += ",";
     bool online = seenAt[n] != 0 && millis() - seenAt[n] < 20000UL;
     out += "{\"id\":" + String(n) + ",\"online\":" + String(online ? "true" : "false");
-    out += ",\"state\":" + String(knownState[n]) + "}";
+    out += ",\"state\":" + String(knownState[n][1]);
+    out += ",\"relays\":[";
+    for (int r=1; r<=MAX_RELAYS; r++) { if(r>1) out+=","; out+=String(knownState[n][r]); }
+    out += "]}";
   }
   out += "]}";
   server.send(200, "application/json", out);
 }
 void control() {
   int node = server.arg("node").toInt();
-  if (node < 1 || node > MAX_NODES || server.arg("id") != "1" ||
+  int relay = server.arg("id").toInt();
+  if (node < 1 || node > MAX_NODES || relay < 1 || relay > MAX_RELAYS ||
       (server.arg("state") != "0" && server.arg("state") != "1")) {
     server.send(400, "application/json", "{\"error\":\"Invalid node, relay or state\"}");
     return;
   }
-  Packet cmd = {1, (uint8_t)node, 1, (uint8_t)(server.arg("state") == "1"), nextSequence++};
+  Packet cmd = {1, (uint8_t)node, (uint8_t)relay, (uint8_t)(server.arg("state") == "1"), nextSequence++};
   lastAckSeq = 0;
   esp_err_t err = esp_now_send(broadcastMac, (const uint8_t*)&cmd, sizeof(cmd));
   if (err != ESP_OK) {
@@ -64,11 +70,11 @@ void control() {
   }
   const unsigned long beginWait = millis();
   while (millis() - beginWait < 850UL) {
-    if (lastAckSeq == cmd.seq && lastAckNode == cmd.node && lastAckState == cmd.state) {
-      knownState[node] = cmd.state;
+    if (lastAckSeq == cmd.seq && lastAckNode == cmd.node && lastAckRelay == cmd.relay && lastAckState == cmd.state) {
+      knownState[node][relay] = cmd.state;
       seenAt[node] = millis();
       server.send(200, "application/json", "{\"confirmed\":true,\"node\":" +
-          String(node) + ",\"state\":" + String(cmd.state) + "}");
+          String(node) + ",\"relay\":" + String(relay) + ",\"state\":" + String(cmd.state) + "}");
       return;
     }
     delay(5);
@@ -77,7 +83,7 @@ void control() {
 }
 void setup() {
   Serial.begin(115200);
-  for (int n=0;n<=MAX_NODES;n++) knownState[n]=-1;
+  for (int n=0;n<=MAX_NODES;n++) for(int r=0;r<=MAX_RELAYS;r++) knownState[n][r]=-1;
   WiFi.mode(WIFI_AP_STA);
   if (!WiFi.softAP("PRIVA-HUB", "priva1234", CHANNEL)) Serial.println("AP failed");
   esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
