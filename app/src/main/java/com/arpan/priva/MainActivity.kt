@@ -182,7 +182,7 @@ function heardText(t){document.getElementById('heard').textContent='You said: '+
 function sendRelay(on){setPose('thinking');const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';const node=Number(document.getElementById('relay-node').value);const relay=Number(document.getElementById('relay-id').value);const msg=document.getElementById('relay-message');msg.textContent='Contacting Node '+node+'...';setTimeout(()=>{msg.textContent=PrivaVoice.relay(host,node,relay,on);setPose('home')},30)}
 function refreshNodes(){const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';const msg=document.getElementById('node-status');msg.textContent='Checking hub...';setTimeout(()=>{msg.textContent=PrivaVoice.nodeStatus(host)},30)}
 function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('home');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak'},4500)}
-function tab(id){if(id==='rooms'){refreshRoomStatus();discoverRoomNodes();}document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
+function tab(id){if(id==='rooms'){refreshRoomStatus();discoverRoomNodes();refreshLiveRelayStates();}document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
 function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x}
 document.getElementById('hub').value=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
 function getRooms(){
@@ -207,6 +207,28 @@ function addDiscoveredRoom(node){
   const rooms=getRooms();if(rooms.some(x=>x.node===node)){tab('rooms');return}
   if(rooms.length>=8)return;
   rooms.push({name:'Room '+node,node});saveRooms(rooms);renderRooms()
+}
+function refreshLiveRelayStates(){
+  if(!window.PrivaVoice)return;
+  const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
+  setTimeout(()=>{
+    let payload=null;
+    try{payload=JSON.parse(PrivaVoice.discoverNodes(host))}catch(e){}
+    const nodes=payload&&Array.isArray(payload.nodes)?payload.nodes:[];
+    document.querySelectorAll('[data-online-node]').forEach(label=>{
+      const id=Number(label.getAttribute('data-online-node'));
+      const node=nodes.find(x=>x.id===id);
+      label.textContent='Node '+id+' · '+(node?(node.online?'Online':'Offline'):'Hub unreachable');
+    });
+    document.querySelectorAll('[data-relay-node]').forEach(line=>{
+      const nodeId=Number(line.getAttribute('data-relay-node'));
+      const relayId=Number(line.getAttribute('data-relay-id'));
+      const indicator=line.querySelector('[data-relay-state]');
+      const node=nodes.find(x=>x.id===nodeId);
+      const value=node&&node.online&&Array.isArray(node.relays)?node.relays[relayId-1]:-1;
+      indicator.textContent=value===1?'ON':value===0?'OFF':'Unknown';
+    });
+  },40)
 }
 function discoverRoomNodes(){
   const parent=document.getElementById('discovered-nodes');
@@ -238,12 +260,12 @@ function renderRooms(){
     const card=document.createElement('div');card.className='card';
     const header=document.createElement('div');header.className='row';
     const title=document.createElement('strong');title.textContent=room.name;
-    const node=document.createElement('span');node.className='muted';node.textContent='Node '+room.node;
+    const node=document.createElement('span');node.className='muted';node.setAttribute('data-online-node',room.node);node.textContent='Node '+room.node+' · Checking';
     header.append(title,node);card.appendChild(header);
     const status=document.createElement('p');status.className='muted';status.setAttribute('aria-live','polite');status.textContent='Not checked';
     const switches=document.createElement('div');switches.style.marginTop='12px';
     for(let r=1;r<=4;r++){
-      const line=document.createElement('div');line.className='row';line.style.margin='8px 0';
+      const line=document.createElement('div');line.className='row';line.style.margin='8px 0';line.setAttribute('data-relay-node',room.node);line.setAttribute('data-relay-id',r);
       const name=document.createElement('span');name.textContent=getSwitchName(room.node,r);
       const edit=document.createElement('button');edit.textContent='Rename';edit.style.padding='8px';
       edit.onclick=()=>{
@@ -254,7 +276,8 @@ function renderRooms(){
       };
       const on=document.createElement('button');on.textContent='ON';on.onclick=()=>roomRelay(room.node,r,true,status);
       const off=document.createElement('button');off.textContent='OFF';off.onclick=()=>roomRelay(room.node,r,false,status);
-      line.append(name,edit,on,off);switches.appendChild(line);
+      const indicator=document.createElement('small');indicator.className='muted';indicator.textContent='Unknown';indicator.setAttribute('data-relay-state','');
+      line.append(name,edit,indicator,on,off);switches.appendChild(line);
     }
     const remove=document.createElement('button');remove.textContent='Remove';
     remove.onclick=()=>{const a=getRooms();a.splice(i,1);saveRooms(a);renderRooms()};
@@ -265,7 +288,7 @@ function roomRelay(node,relay,enabled,status){
   const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
   if(!window.PrivaVoice){status.textContent='Local relay bridge unavailable';return}
   status.textContent='Sending to Node '+node+', Relay '+relay+'...';setPose('thinking');
-  setTimeout(()=>{status.textContent=PrivaVoice.relay(host,node,relay,enabled);setPose('home')},30)
+  setTimeout(()=>{status.textContent=PrivaVoice.relay(host,node,relay,enabled);setPose('home');refreshLiveRelayStates()},30)
 }
 function addRoom(){
   const input=document.getElementById('roomname'),node=Number(document.getElementById('roomnode').value);
@@ -282,7 +305,7 @@ function refreshRoomStatus(){
 }
 setupRoomNodes();
 renderRooms();
-setInterval(()=>{if(document.getElementById('rooms').classList.contains('active')){refreshRoomStatus();discoverRoomNodes()}},12000);
+setInterval(()=>{if(document.getElementById('rooms').classList.contains('active')){refreshRoomStatus();discoverRoomNodes();refreshLiveRelayStates()}},12000);
 </script></body></html>
         """.trimIndent()
     }
