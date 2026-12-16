@@ -18,9 +18,57 @@ import android.content.Intent
 import android.Manifest
 import android.content.pm.PackageManager
 import java.util.Locale
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speech: TextToSpeech? = null
+    private val aiStore by lazy { getSharedPreferences("priva_ai_local", MODE_PRIVATE) }
+    private fun apiKeys(): JSONArray = try { JSONArray(aiStore.getString("gemini_keys", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+    private fun performAI(question: String) {
+        Thread {
+            val keys = apiKeys()
+            if (keys.length() == 0) { sendJs("renderAI('Add a Gemini API key in Settings first.')"); return@Thread }
+            val start = aiStore.getInt("next_key", 0) % keys.length()
+            var answer = "AI request failed. Check API key, model, internet, or quota."
+            for (n in 0 until keys.length()) {
+                val index = (start + n) % keys.length()
+                val cfg = keys.optJSONObject(index) ?: continue
+                val model = cfg.optString("model", "gemini-2.5-flash")
+                val apiKey = cfg.optString("key", "")
+                var connection: HttpURLConnection? = null
+                try {
+                    if (!model.matches(Regex("[A-Za-z0-9._-]{3,100}")) || apiKey.isBlank()) continue
+                    connection = URL("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent").openConnection() as HttpURLConnection
+                    connection.requestMethod = "POST"
+                    connection.connectTimeout = 12000
+                    connection.readTimeout = 25000
+                    connection.doOutput = true
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    connection.setRequestProperty("x-goog-api-key", apiKey)
+                    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "You are Priva, a mature caring personal AI assistant. Reply concisely in the language of this message. Do not claim you switched any appliance unless explicitly confirmed by the local hub. User: " + question.take(1200)))))).toString()
+                    connection.outputStream.bufferedWriter().use { it.write(body) }
+                    val code = connection.responseCode
+                    if (code in 200..299) {
+                        val raw = connection.inputStream.bufferedReader().use { it.readText() }
+                        val parts = JSONObject(raw).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+                        val response = (0 until parts.length()).joinToString("\n") { parts.optJSONObject(it)?.optString("text", "") ?: "" }.trim()
+                        if (response.isNotEmpty()) {
+                            answer = response.take(3500)
+                            aiStore.edit().putInt("next_key", (index + 1) % keys.length()).apply()
+                            break
+                        }
+                    } else {
+                        answer = "Gemini HTTP " + code + ". Check key, quota and model ID."
+                    }
+                } catch (_: Exception) {
+                    answer = "Gemini connection failed. Check internet and API configuration."
+                } finally { connection?.disconnect() }
+            }
+            sendJs("renderAI(" + JSONObject.quote(answer) + ")")
+        }.start()
+    }
     private var recognizer: SpeechRecognizer? = null
     private var pageView: WebView? = null
     private fun sendJs(js: String) { runOnUiThread { pageView?.evaluateJavascript(js, null) } }
@@ -47,6 +95,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
     override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) speech?.language = Locale.forLanguageTag("hi-IN") }
     inner class VoiceBridge {
+        @JavascriptInterface fun geminiAdd(key: String, model: String): String {
+            if (key.trim().length < 12) return "Enter a valid API key."
+            if (!model.matches(Regex("[A-Za-z0-9._-]{3,100}"))) return "Invalid model ID."
+            val a = apiKeys()
+            if (a.length() >= 12) return "Maximum 12 keys."
+            a.put(JSONObject().put("key", key.trim()).put("model", model))
+            aiStore.edit().putString("gemini_keys", a.toString()).apply()
+            return "Saved " + a.length() + " Gemini key(s) on this device."
+        }
+        @JavascriptInterface fun geminiCount(): Int = apiKeys().length()
+        @JavascriptInterface fun geminiClear(): String {
+            aiStore.edit().remove("gemini_keys").remove("next_key").apply()
+            return "All Gemini keys cleared."
+        }
+        @JavascriptInterface fun askAI(question: String) { if (question.isNotBlank()) performAI(question) }
         @JavascriptInterface fun listen(lang: String) { runOnUiThread { startListening(lang) } }
         @JavascriptInterface fun relay(host: String, enabled: Boolean): String {
             val parts = host.split(".")
@@ -84,7 +147,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         view.settings.domStorageEnabled = true
         view.settings.cacheMode = WebSettings.LOAD_DEFAULT
         setContentView(view)
-        view.loadDataWithBaseURL("https://priva.local/", PAGE, "text/html", "UTF-8", null)
+        fun imageData(name: String): String = "data:image/webp;base64," + Base64.encodeToString(assets.open(name).use { it.readBytes() }, Base64.NO_WRAP)
+        val html = PAGE.replace("__HOME_AVATAR__", imageData("avatar_home.webp"))
+            .replace("__THINKING_AVATAR__", imageData("avatar_thinking.webp"))
+            .replace("__LISTENING_AVATAR__", imageData("avatar_listening.webp"))
+        view.loadDataWithBaseURL("https://priva.local/", html, "text/html", "UTF-8", null)
     }
 
     companion object {
@@ -92,11 +159,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <style>
-:root{color-scheme:dark;--bg:#07090e;--panel:#171717;--line:#383838;--txt:#f6f7fb;--muted:#a2a9b8}
+:root{color-scheme:dark;--bg:#070707;--panel:#171717;--line:#383838;--txt:#f6f7fb;--muted:#a2a9b8}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -12%,#202020 0,transparent 46%),var(--bg);color:var(--txt);font:15px system-ui,sans-serif}
 main{max-width:520px;margin:auto;padding:28px 18px 110px}.top{display:flex;justify-content:space-between;align-items:center}.brand{font-size:24px;font-weight:800;letter-spacing:3px}.pill{border:1px solid var(--line);border-radius:40px;padding:8px 12px;color:var(--muted);font-size:12px}
-.hero{text-align:center;padding:28px 8px 20px}.avatar{height:285px;width:285px;margin:0 auto 20px;border-radius:0;background:transparent;border:0;overflow:visible;animation:float 4s ease-in-out infinite}.avatar svg{width:100%;height:100%;filter:drop-shadow(0 15px 22px #77777744)}body{transition:background .6s ease}.voicewave{letter-spacing:5px;color:#d0d0d0;margin:15px auto;font-size:22px}.speaking .voicewave{animation:float 1.2s ease-in-out infinite}
-@keyframes float{50%{transform:translateY(-9px);filter:drop-shadow(0 6px 9px #729ad355)}}
+.hero{text-align:center;padding:28px 8px 20px}.avatar{height:285px;width:285px;margin:0 auto 20px;border-radius:0;background:transparent;border:0;overflow:visible;animation:float 4s ease-in-out infinite}.avatar img{width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 15px 22px #77777744)}body{transition:background .6s ease}.voicewave{letter-spacing:5px;color:#d0d0d0;margin:15px auto;font-size:22px}.speaking .voicewave{animation:float 1.2s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-9px);filter:drop-shadow(0 6px 9px #99999944)}}
 h1{font-size:25px;margin:8px 0}p{color:var(--muted);line-height:1.5}.card{background:linear-gradient(145deg,#202020,#101010);border:1px solid var(--line);border-radius:23px;padding:20px;margin:15px 0;box-shadow:0 14px 35px #0003}
 h2{font-size:17px;margin:0 0 12px}.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.muted{color:var(--muted);font-size:13px}
 button,input{font:inherit}button{border:1px solid #555;background:#242424;color:white;padding:12px 15px;border-radius:13px;cursor:pointer}button.primary{background:white;color:#111827;font-weight:700;border:0}button:disabled{opacity:.45}input{width:100%;background:#111;border:1px solid #555;color:white;border-radius:12px;padding:13px;margin:10px 0}
@@ -104,20 +171,25 @@ button,input{font:inherit}button{border:1px solid #555;background:#242424;color:
 .page{display:none}.page.active{display:block}.foot{text-align:right;font-size:11px;color:#828b9b;margin-top:24px}
 </style></head><body><main>
 <div class="top"><div class="brand">PRIVA <span style="color:#d0d0d0">AI</span></div><span class="pill">● Local-first</span></div>
-<section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva avatar with glasses and thoughtful pose"><svg viewBox="0 0 160 170" xmlns="http://www.w3.org/2000/svg"><path d="M24 130 Q2 68 35 30 Q80 -6 122 29 Q156 65 137 144 L117 153 L40 154Z" fill="#241b23" stroke="#63525c" stroke-width="3"/><ellipse cx="81" cy="78" rx="48" ry="53" fill="#f8bfa4"/><path d="M34 68 Q28 15 79 18 Q129 14 130 67 Q105 40 83 38 Q52 40 34 68Z" fill="#33272f"/><g fill="none" stroke="#29252d" stroke-width="5"><circle cx="57" cy="79" r="21"/><circle cx="103" cy="79" r="21"/><path d="M78 78h5"/></g><g fill="#28232d"><circle cx="59" cy="80" r="9"/><circle cx="103" cy="80" r="9"/></g><g fill="#fff"><circle cx="62" cy="76" r="4"/><circle cx="106" cy="76" r="4"/></g><path d="M70 110 Q81 119 92 108" stroke="#9d5257" stroke-width="3" fill="none"/><path d="M36 144 Q78 123 122 145 L130 170 H29Z" fill="#d2d2d5"/><path d="M38 143v27m22-35v35m22-36v36m22-34v34m19-27v27M31 154h96" stroke="#34343a" stroke-width="6"/><path d="M110 150 Q104 127 116 119 Q122 114 126 121 Q129 127 121 132 L122 153" fill="#f8bfa4" stroke="#c68b76" stroke-width="2"/></svg></div><h1>Hello, I'm Priva</h1><p>Your personal smart home assistant</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
+<section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva original avatar with glasses"><img id="priva-avatar" src="__HOME_AVATAR__" alt="Priva original avatar" style="width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 16px 20px #5555)"></div><h1>Hello, I'm Priva</h1><p>Your personal smart home assistant</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
 <div class="card"><div class="row"><h2>Smart Home</h2><span class="muted">Not connected</span></div><p>Connect to PRIVA-HUB Wi-Fi and set hub IP to 192.168.4.1 in Settings. Relay 1 commands work locally without an AI API.</p><button onclick="sendRelay(true)">Relay ON</button> <button onclick="sendRelay(false)">Relay OFF</button><p id="relay-message" class="muted" aria-live="polite"></p></div>
 <div class="card"><h2>Chat</h2><div id="chatlog" style="max-height:230px;overflow:auto;white-space:pre-wrap;color:#ddd;padding:8px">Priva: Hello! Local relay commands are available. AI provider chat is not configured.</div><input id="chatinput" maxlength="500" placeholder="Ask Priva or type relay on/off"><button onclick="chatSend()">Send</button></div><div class="card"><h2>Voice Assistant</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; Microphone speech recognition supports simple relay commands. AI chat requires a configured provider.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242424;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button> <button onclick="listenPriva()">🎙 Listen</button><p id="heard" class="muted"></p></div></section>
 <section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Offline rooms</h2><p>Save room names locally. Relay switching remains disabled until an ESP32 hub is connected.</p><input id="roomname" maxlength="32" placeholder="Room name"><button onclick="addRoom()">Add room</button><p id="roommsg" class="muted"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Local hub control uses ESP32-S3 HTTP and ESP-NOW relay nodes. Commands are not delivery-confirmed. Do not use for safety-critical loads.</p></div></section>
-<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>AI & Avatar</h2><p>Large animated illustrated avatar and Android voice preview are active. Original uploaded avatar PNGs and AI provider management are not yet integrated. Do not enter API keys here.</p></div></section>
+<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>Gemini API Manager</h2><p>Enter multiple Gemini API keys for automatic rotation when a request fails or succeeds. Keys are stored locally on this phone. Use only keys you own; they are not protected by a server.</p><input id="gemini-model" placeholder="Model ID e.g. gemini-2.5-flash" value="gemini-2.5-flash"><input id="gemini-key" type="password" autocomplete="off" placeholder="Gemini API key"><button onclick="addGemini()">Add Key</button> <button onclick="clearGemini()">Clear Keys</button><p id="key-status" class="muted"></p></div><div class="card"><h2>Original Avatars</h2><p>Home: Thumbs-up. Listening: Victory sign. Thinking: Finger to cheek. No circular crop.</p></div></section>
 <div class="foot">Designed by Arpan Bariya</div></main>
 <nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
 <script>
-function chatSend(){const input=document.getElementById('chatinput'),log=document.getElementById('chatlog');const t=input.value.trim();if(!t)return;input.value='';log.textContent+='\nYou: '+t;const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x)&&/(relay|रिले|light|लाइट)/.test(x)){sendRelay(false);log.textContent+='\nPriva: Sending OFF to local hub (not yet acknowledged).'}else if(/(चालू|ऑन|on)/.test(x)&&/(relay|रिले|light|लाइट)/.test(x)){sendRelay(true);log.textContent+='\nPriva: Sending ON to local hub (not yet acknowledged).'}else{log.textContent+='\nPriva: AI provider is not configured yet. I can currently handle local relay commands.'}log.scrollTop=log.scrollHeight}
-function voiceEvent(state){document.getElementById('voice-state').textContent=state;document.body.classList.toggle('speaking',state==='Listening')}
+function chatSend(){const input=document.getElementById('chatinput'),log=document.getElementById('chatlog');const t=input.value.trim();if(!t)return;input.value='';log.textContent+='\nYou: '+t;const x=t.toLowerCase();setPose('thinking');if(/(बंद|ऑफ|off)/.test(x)&&/(relay|रिले|light|लाइट)/.test(x)){sendRelay(false);log.textContent+='\nPriva: Sending OFF to local hub (not yet acknowledged).'}else if(/(चालू|ऑन|on)/.test(x)&&/(relay|रिले|light|लाइट)/.test(x)){sendRelay(true);log.textContent+='\nPriva: Sending ON to local hub (not yet acknowledged).'}else{log.textContent+='\nPriva: Thinking...'; if(window.PrivaVoice)PrivaVoice.askAI(t);else renderAI('AI connection unavailable.')}log.scrollTop=log.scrollHeight}
+const poses={home:'__HOME_AVATAR__',thinking:'__THINKING_AVATAR__',listening:'__LISTENING_AVATAR__'};
+function setPose(state){const a=document.getElementById('priva-avatar');a.src=poses[state]||poses.home}
+function addGemini(){const key=document.getElementById('gemini-key'),model=document.getElementById('gemini-model').value.trim(),status=document.getElementById('key-status');status.textContent=PrivaVoice.geminiAdd(key.value,model);key.value=''}
+function clearGemini(){document.getElementById('key-status').textContent=PrivaVoice.geminiClear()}
+function renderAI(answer){const log=document.getElementById('chatlog');log.textContent+='\nPriva: '+answer;log.scrollTop=log.scrollHeight;setPose('home');document.getElementById('voice-state').textContent='Ready';}
+function voiceEvent(state){setPose(state==='Listening'?'listening':state==='Thinking'?'thinking':'home');document.getElementById('voice-state').textContent=state;document.body.classList.toggle('speaking',state==='Listening')}
 function listenPriva(){voiceEvent('Starting microphone...');if(window.PrivaVoice)PrivaVoice.listen(document.getElementById('voice-lang').value)}
-function heardText(t){document.getElementById('heard').textContent='You said: '+t;voiceEvent('Heard your voice');const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x))sendRelay(false);else if(/(चालू|ऑन|on)/.test(x))sendRelay(true)}
-function sendRelay(on){const host=localStorage.getItem('priva_hub_ip');const msg=document.getElementById('relay-message');if(!host){msg.textContent='Set hub IP in Settings first';return}msg.textContent='Sending...';setTimeout(()=>{msg.textContent=PrivaVoice.relay(host,on)},30)}
-function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak'},4500)}
+function heardText(t){setPose('thinking');document.getElementById('heard').textContent='You said: '+t;voiceEvent('Heard your voice');const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x))sendRelay(false);else if(/(चालू|ऑन|on)/.test(x))sendRelay(true)}
+function sendRelay(on){setPose('thinking');const host=localStorage.getItem('priva_hub_ip');const msg=document.getElementById('relay-message');if(!host){msg.textContent='Set hub IP in Settings first';return}msg.textContent='Sending...';setTimeout(()=>{msg.textContent=PrivaVoice.relay(host,on);setPose('home')},30)}
+function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('home');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak';setPose('home')},4500)}
 function tab(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
 function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x}
 document.getElementById('hub').value=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
