@@ -152,6 +152,30 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 } finally { connection.disconnect() }
             } catch (_: Exception) { "{\"error\":\"Hub unreachable\"}" }
         }
+        // Poll the hub off the WebView/UI thread. A failed request is a status,
+        // never a reason to block buttons or freeze the screen.
+        @JavascriptInterface fun pollHub(host: String) {
+            Thread {
+                var result = "{\"error\":\"Hub unreachable\"}"
+                if (validIP(host)) {
+                    try {
+                        val connection = URL("http://" + host + "/api/status")
+                            .openConnection() as HttpURLConnection
+                        authorize(connection)
+                        connection.connectTimeout = 1800
+                        connection.readTimeout = 2200
+                        try {
+                            result = if (connection.responseCode == 200)
+                                connection.inputStream.bufferedReader().use {
+                                    it.readText().take(7000)
+                                }
+                            else "{\"error\":\"Hub HTTP " + connection.responseCode + "\"}"
+                        } finally { connection.disconnect() }
+                    } catch (_: Exception) { /* remain offline */ }
+                } else result = "{\"error\":\"Invalid Hub IP\"}"
+                sendJs("applyHubSnapshot(" + org.json.JSONObject.quote(result) + ")")
+            }.start()
+        }
         @JavascriptInterface fun speak(message: String, lang: String) {
             runOnUiThread {
                 val t = speech ?: return@runOnUiThread
@@ -252,50 +276,53 @@ function addDiscoveredRoom(node){
   if(rooms.length>=8)return;
   rooms.push({name:'Room '+node,node});saveRooms(rooms);renderRooms()
 }
-function refreshLiveRelayStates(){
-  if(!window.PrivaVoice)return;
+function refreshLiveRelayStates(){requestHubPoll()}
+function discoverRoomNodes(){requestHubPoll()}
+function requestHubPoll(){
+  if(!window.PrivaVoice || hubPollPending)return;
+  hubPollPending=true;
   const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
-  setTimeout(()=>{
-    let payload=null;
-    try{payload=JSON.parse(PrivaVoice.discoverNodes(host))}catch(e){}
-    const nodes=payload&&Array.isArray(payload.nodes)?payload.nodes:[];
-    document.querySelectorAll('[data-online-node]').forEach(label=>{
-      const id=Number(label.getAttribute('data-online-node'));
-      const node=nodes.find(x=>x.id===id);
-      label.textContent='Node '+id+' · '+(node?(node.online?'Online':'Offline'):'Hub unreachable');
-    });
-    document.querySelectorAll('[data-relay-node]').forEach(line=>{
-      const nodeId=Number(line.getAttribute('data-relay-node'));
-      const relayId=Number(line.getAttribute('data-relay-id'));
-      const indicator=line.querySelector('[data-relay-state]');
-      const node=nodes.find(x=>x.id===nodeId);
-      const value=node&&node.online&&Array.isArray(node.relays)?node.relays[relayId-1]:-1;
-      indicator.textContent=value===1?'ON':value===0?'OFF':'Unknown';
-    });
-  },40)
+  PrivaVoice.pollHub(host);
 }
-function discoverRoomNodes(){
+let hubPollPending=false;
+function applyHubSnapshot(raw){
+  hubPollPending=false;
+  let data=null;try{data=JSON.parse(raw)}catch(e){}
+  const ok=!!(data&&data.hub===true&&Array.isArray(data.nodes));
+  const hub=document.getElementById('hub-connection');
+  const diag=document.getElementById('connection-diagnostics');
+  if(hub)hub.textContent=ok?'Hub Online':'Hub Offline';
+  if(diag)diag.textContent=ok?'Hub connected · automatic updates active':(data&&data.error?data.error:'Hub unreachable — reconnect to its Wi-Fi');
+  const nodes=ok?data.nodes:[];
+  document.querySelectorAll('[data-online-node]').forEach(label=>{
+    const id=Number(label.getAttribute('data-online-node'));
+    const n=nodes.find(x=>x.id===id);
+    label.textContent='Node '+id+' · '+(n&&n.online?'Online':'Offline');
+  });
+  document.querySelectorAll('[data-relay-node]').forEach(line=>{
+    const id=Number(line.getAttribute('data-relay-node')),r=Number(line.getAttribute('data-relay-id'));
+    const node=nodes.find(x=>x.id===id);
+    const st=line.querySelector('[data-relay-state]');
+    if(!st)return;
+    const value=node&&node.online&&Array.isArray(node.relays)?node.relays[r-1]:-1;
+    st.textContent=value===1?'ON':value===0?'OFF':'Unknown';
+  });
   const parent=document.getElementById('discovered-nodes');
-  if(!parent||!window.PrivaVoice)return;
-  const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
-  parent.textContent='Checking connected nodes...';
-  setTimeout(()=>{
-    let data;try{data=JSON.parse(PrivaVoice.discoverNodes(host))}
-    catch(e){parent.textContent='Device discovery unavailable';return}
-    if(!data.nodes){parent.textContent=data.error||'Hub unavailable';return}
+  if(parent && document.getElementById('rooms').classList.contains('active')){
     parent.textContent='';
-    const online=data.nodes.filter(n=>n.online);
-    if(!online.length){parent.textContent='Hub reachable; no online nodes found';return}
+    const online=nodes.filter(n=>n.online);
+    if(!online.length){parent.textContent=ok?'No online nodes detected':'Hub offline';return}
     online.forEach(n=>{
       const card=document.createElement('div');card.className='row';card.style.margin='10px 0';
       const info=document.createElement('span');
-      info.textContent='Node '+n.id+' · ONLINE · '+(Array.isArray(n.relays)?n.relays.filter(x=>x!==-1).length:1)+' relays detected';
-      const add=document.createElement('button');add.textContent='Add to Rooms';
-      const used=getRooms().some(x=>x.node===n.id);add.disabled=used;add.textContent=used?'Already added':'Add to Rooms';
-      add.onclick=()=>{addDiscoveredRoom(n.id);discoverRoomNodes()};
-      card.append(info,add);parent.appendChild(card)
-    })
-  },40)
+      info.textContent='Node '+n.id+' · ONLINE · '+(Array.isArray(n.relays)?n.relays.filter(x=>x!==-1).length:0)+' relay reports';
+      const add=document.createElement('button');
+      const used=getRooms().some(x=>x.node===n.id);
+      add.textContent=used?'Already added':'Add to Rooms';add.disabled=used;
+      add.onclick=()=>{addDiscoveredRoom(n.id);requestHubPoll()};
+      card.append(info,add);parent.appendChild(card);
+    });
+  }
 }
 function renameRoom(index){
   const rooms=getRooms();const room=rooms[index];if(!room)return;
@@ -320,24 +347,7 @@ function saveHubWifi(){
   info.textContent='Saving Hub Wi-Fi...';
   setTimeout(()=>{info.textContent=PrivaVoice.updateHubAP(host,ssid,password)},50)
 }
-function checkConnection(){
-  const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
-  const diag=document.getElementById('connection-diagnostics');
-  const label=document.getElementById('hub-connection');
-  if(diag)diag.textContent='Checking '+host+'...';
-  setTimeout(()=>{
-    let data=null;
-    try{data=JSON.parse(PrivaVoice.discoverNodes(host))}catch(e){}
-    const ok=data&&data.hub===true&&Array.isArray(data.nodes);
-    if(label)label.textContent=ok?'Hub Online':'Hub Offline';
-    if(diag)diag.textContent=ok?'Hub reachable at '+host+'; Node status can update automatically.':'Hub not reachable. Join PRIVA-HUB Wi-Fi or update Hub IP in Settings.';
-    if(!ok){
-      document.querySelectorAll('[data-online-node]').forEach(x=>{x.textContent='Node '+x.getAttribute('data-online-node')+' · Offline'});
-      document.querySelectorAll('[data-relay-state]').forEach(x=>{x.textContent='Unknown'});
-    }
-    return ok
-  },50)
-}
+function checkConnection(){requestHubPoll()}
 function renderRooms(){
   const el=document.getElementById('roomlist');el.textContent='';
   const rooms=getRooms();if(!rooms.length){el.textContent='No rooms added yet';return}
@@ -386,14 +396,11 @@ function addRoom(){
   if(rooms.some(x=>x.node===node)){msg.textContent='Node '+node+' already assigned to another room';return}
   rooms.push({name,node});saveRooms(rooms);input.value='';msg.textContent=name+' mapped to Node '+node;renderRooms()
 }
-function refreshRoomStatus(){
-  const p=document.getElementById('rooms-hub-status');const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
-  p.textContent='Checking...';setTimeout(()=>{p.textContent=PrivaVoice.nodeStatus(host)},30)
-}
+function refreshRoomStatus(){requestHubPoll()}
 setupRoomNodes();
 renderRooms();
 checkConnection();
-setInterval(()=>{checkConnection();if(document.getElementById('rooms').classList.contains('active')){refreshRoomStatus();discoverRoomNodes();refreshLiveRelayStates()}},12000);
+setInterval(requestHubPoll,6000);
 </script></body></html>
         """.trimIndent()
     }
