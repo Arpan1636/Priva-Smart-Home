@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.graphics.Color
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.JavascriptInterface
@@ -47,7 +48,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     connection.doOutput = true
                     connection.setRequestProperty("Content-Type", "application/json")
                     connection.setRequestProperty("x-goog-api-key", apiKey)
-                    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "You are Priva, a mature caring personal AI assistant. Reply concisely in the language of this message. Do not claim you switched any appliance unless explicitly confirmed by the local hub. User: " + question.take(1200)))))).toString()
+                    val inputText = JSONObject().put("text", "You are Priva, a mature caring personal AI assistant. Reply concisely in the language of this message. Do not claim you switched any appliance unless explicitly confirmed by the local hub. User: " + question.take(1200))
+                    val content = JSONObject().put("parts", JSONArray().put(inputText))
+                    val body = JSONObject().put("contents", JSONArray().put(content)).toString()
                     connection.outputStream.bufferedWriter().use { it.write(body) }
                     val code = connection.responseCode
                     if (code in 200..299) {
@@ -140,7 +143,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val view = WebView(this)
         pageView = view
         view.setBackgroundColor(Color.rgb(7, 7, 7))
-        view.webViewClient = WebViewClient()
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = request?.url?.host != "priva.local"
+        }
         view.addJavascriptInterface(VoiceBridge(), "PrivaVoice")
         view.webChromeClient = WebChromeClient()
         view.settings.javaScriptEnabled = true
@@ -184,10 +189,10 @@ const poses={home:'__HOME_AVATAR__',thinking:'__THINKING_AVATAR__',listening:'__
 function setPose(state){const a=document.getElementById('priva-avatar');a.src=poses[state]||poses.home}
 function addGemini(){const key=document.getElementById('gemini-key'),model=document.getElementById('gemini-model').value.trim(),status=document.getElementById('key-status');status.textContent=PrivaVoice.geminiAdd(key.value,model);key.value=''}
 function clearGemini(){document.getElementById('key-status').textContent=PrivaVoice.geminiClear()}
-function renderAI(answer){const log=document.getElementById('chatlog');log.textContent+='\nPriva: '+answer;log.scrollTop=log.scrollHeight;setPose('home');document.getElementById('voice-state').textContent='Ready';}
+function renderAI(answer){const log=document.getElementById('chatlog');log.textContent+='\nPriva: '+answer;log.scrollTop=log.scrollHeight;setPose('home');document.getElementById('voice-state').textContent='Speaking';if(window.PrivaVoice)PrivaVoice.speak(answer,document.getElementById('voice-lang').value);}
 function voiceEvent(state){setPose(state==='Listening'?'listening':state==='Thinking'?'thinking':'home');document.getElementById('voice-state').textContent=state;document.body.classList.toggle('speaking',state==='Listening')}
 function listenPriva(){voiceEvent('Starting microphone...');if(window.PrivaVoice)PrivaVoice.listen(document.getElementById('voice-lang').value)}
-function heardText(t){setPose('thinking');document.getElementById('heard').textContent='You said: '+t;voiceEvent('Heard your voice');const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x))sendRelay(false);else if(/(चालू|ऑन|on)/.test(x))sendRelay(true)}
+function heardText(t){setPose('thinking');document.getElementById('heard').textContent='You said: '+t;voiceEvent('Thinking');const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x))sendRelay(false);else if(/(चालू|ऑन|on)/.test(x))sendRelay(true)}
 function sendRelay(on){setPose('thinking');const host=localStorage.getItem('priva_hub_ip');const msg=document.getElementById('relay-message');if(!host){msg.textContent='Set hub IP in Settings first';return}msg.textContent='Sending...';setTimeout(()=>{msg.textContent=PrivaVoice.relay(host,on);setPose('home')},30)}
 function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('home');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak';setPose('home')},4500)}
 function tab(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
