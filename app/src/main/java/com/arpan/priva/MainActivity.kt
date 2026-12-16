@@ -19,7 +19,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     inner class VoiceBridge {
         @JavascriptInterface fun relay(host: String, enabled: Boolean): String {
             val parts = host.split(".")
-            if (parts.size != 4 || parts.any { it.toIntOrNull() !in 0..255 }) return "Invalid hub IP"
+            if (parts.size != 4 || parts.any { part -> part.toIntOrNull()?.let { n -> n in 0..255 } != true }) return "Invalid hub IP"
             return try {
                 val c = URL("http://" + host + "/api/relay?id=1&state=" + (if (enabled) "1" else "0")).openConnection() as HttpURLConnection
                 c.connectTimeout = 2500; c.readTimeout = 2500
