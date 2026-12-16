@@ -3,6 +3,9 @@ package com.arpan.priva
 import android.app.Activity
 import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebResourceRequest
@@ -25,6 +28,63 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speech: TextToSpeech? = null
     private var recognizer: SpeechRecognizer? = null
     private var pageView: WebView? = null
+    private val avatarMoods = setOf("home","listening","thinking","speaking","happy","sad","angry")
+    private var pickingMood: String? = null
+    private val avatarPickRequest = 2714
+    private fun avatarData(mood: String): String {
+        if (mood !in avatarMoods) return ""
+        val file = java.io.File(filesDir, "priva_avatar_" + mood + ".webp")
+        if (!file.exists() || file.length() > 3000000L) return ""
+        return try {
+            "data:image/webp;base64," + Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+        } catch (_: Exception) { "" }
+    }
+    private fun chooseAvatar(mood: String) {
+        if (mood !in avatarMoods) return
+        pickingMood = mood
+        try {
+            val picker = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            startActivityForResult(Intent.createChooser(picker, "Select " + mood + " avatar"), avatarPickRequest)
+        } catch (_: Exception) {
+            pickingMood = null
+            sendJs("avatarMessage('No image picker available')")
+        }
+    }
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != avatarPickRequest) return
+        val mood = pickingMood
+        pickingMood = null
+        if (resultCode != RESULT_OK || data?.data == null || mood !in avatarMoods) return
+        try {
+            val uri = data.data!!
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalArgumentException("Unsupported image")
+            var sample = 1
+            while (bounds.outWidth / sample > 900 || bounds.outHeight / sample > 900) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            } ?: throw IllegalArgumentException("Image could not be opened")
+            val out = ByteArrayOutputStream()
+            try {
+                if (!bitmap.compress(Bitmap.CompressFormat.WEBP, 88, out))
+                    throw IllegalArgumentException("Image conversion failed")
+            } finally { bitmap.recycle() }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty() || bytes.size > 3000000) throw IllegalArgumentException("Image too large")
+            java.io.File(filesDir, "priva_avatar_" + mood + ".webp").writeBytes(bytes)
+            val encoded = "data:image/webp;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            sendJs("avatarChanged(" + org.json.JSONObject.quote(mood) + "," +
+                org.json.JSONObject.quote(encoded) + ")")
+        } catch (_: Exception) {
+            sendJs("avatarMessage('Could not save image. Try a different PNG or JPG.')")
+        }
+    }
     private fun sendJs(js: String) { runOnUiThread { pageView?.evaluateJavascript(js, null) } }
     private fun startListening(lang: String) {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { sendJs("voiceEvent('Speech recognition unavailable')"); return }
@@ -50,6 +110,17 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) speech?.language = Locale.forLanguageTag("hi-IN") }
     private val hubPrefs by lazy { getSharedPreferences("priva_hub_access", MODE_PRIVATE) }
     inner class VoiceBridge {
+        @JavascriptInterface fun pickAvatar(mood: String) {
+            runOnUiThread { chooseAvatar(mood) }
+        }
+        @JavascriptInterface fun loadAvatar(mood: String): String = avatarData(mood)
+        @JavascriptInterface fun clearAvatar(mood: String): Boolean {
+            if (mood !in avatarMoods) return false
+            return try {
+                val f = java.io.File(filesDir, "priva_avatar_" + mood + ".webp")
+                !f.exists() || f.delete()
+            } catch (_: Exception) { false }
+        }
         @JavascriptInterface fun saveHubToken(token: String): String {
             val t=token.trim()
             if(!t.matches(Regex("[0-9a-fA-F]{32}"))) return "Enter the 32-character Hub Token from Serial Monitor"
@@ -219,11 +290,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         view.settings.domStorageEnabled = true
         view.settings.cacheMode = WebSettings.LOAD_DEFAULT
         setContentView(view)
-        fun imageData(name: String): String = "data:image/webp;base64," + Base64.encodeToString(assets.open(name).use { it.readBytes() }, Base64.NO_WRAP)
-        val html = PAGE.replace("__HOME_AVATAR__", imageData("avatar_home.webp"))
-            .replace("__THINKING_AVATAR__", imageData("avatar_thinking.webp"))
-            .replace("__LISTENING_AVATAR__", imageData("avatar_listening.webp"))
-        view.loadDataWithBaseURL("https://priva.local/", html, "text/html", "UTF-8", null)
+        view.loadDataWithBaseURL("https://priva.local/", PAGE, "text/html", "UTF-8", null)
     }
 
     companion object {
@@ -243,17 +310,62 @@ button,input{font:inherit}button{border:1px solid #555;background:#242424;color:
 .page{display:none}.page.active{display:block}.foot{text-align:right;font-size:11px;color:#828b9b;margin-top:24px}
 </style></head><body><main>
 <div class="top"><div class="brand">PRIVA <span style="color:#d0d0d0">SMART HOME</span></div><span class="pill">● Local-first</span></div>
-<section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva avatar with glasses and thoughtful pose"><img id="priva-avatar" src="__HOME_AVATAR__" alt="Priva original smart home avatar" style="width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 16px 20px #5555)"></div><h1>Priva Smart Home</h1><p>Local-first home control dashboard</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
+<section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva customizable mood avatar"><img id="priva-avatar" alt="Custom Priva mood avatar" style="display:none;width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 16px 20px #5555)"><div id="avatar-placeholder" style="display:grid;place-items:center;height:100%;border:1px dashed #555;border-radius:28px;color:#aaa;font-size:14px">Add Avatar in Settings</div></div><h1>Priva Smart Home</h1><p>Local-first home control dashboard</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
 <div class="card"><div class="row"><h2>Smart Home</h2><span id="hub-connection" class="muted">Checking connection</span></div><p>Connect to PRIVA-HUB Wi-Fi and set hub IP to 192.168.4.1 in Settings. Relay 1 commands are local and do not need an AI API. ACK confirms the C3 GPIO command, not actual mains power.</p><label for="relay-node">Node</label><select id="relay-node" style="background:#242424;color:white;padding:10px;border-radius:12px"><option value="1">Node 1</option><option value="2">Node 2</option><option value="3">Node 3</option><option value="4">Node 4</option><option value="5">Node 5</option><option value="6">Node 6</option><option value="7">Node 7</option><option value="8">Node 8</option></select> <label for="relay-id">Relay</label><select id="relay-id" style="background:#242424;color:white;padding:10px;border-radius:12px"><option value="1">Relay 1</option><option value="2">Relay 2</option><option value="3">Relay 3</option><option value="4">Relay 4</option></select> <button onclick="sendRelay(true)">Relay ON</button> <button onclick="sendRelay(false)">Relay OFF</button> <button onclick="refreshNodes()">Check nodes</button><p id="node-status" class="muted"></p><p id="relay-message" class="muted" aria-live="polite"></p></div>
 <div class="card"><h2>Local Commands</h2><div id="chatlog" style="max-height:230px;overflow:auto;white-space:pre-wrap;color:#ddd;padding:8px">Type relay on or relay off to control the local hub.</div><input id="chatinput" maxlength="500" placeholder="Type relay on or relay off"><button onclick="chatSend()">Send</button></div><div class="card"><h2>Voice Relay Control</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; Microphone speech recognition supports simple relay commands. No AI API is required.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242424;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button> <button onclick="listenPriva()">🎙 Listen</button><p id="heard" class="muted"></p></div></section>
 <section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Room and Node Setup</h2><p>Give each room a name and assign ESP32-C3 Node 1–8. Room names and mappings stay on this phone. Each node can control up to four relays. Configure relay pins in ESP32 firmware.</p><input id="roomname" maxlength="32" placeholder="Room name, e.g. Bedroom"><label for="roomnode">ESP32 Relay Node</label><select id="roomnode" style="background:#242424;color:white;border:1px solid #555;border-radius:12px;padding:12px;margin:10px 0"></select> <button class="primary" onclick="addRoom()">Add Room</button><p id="roommsg" class="muted" aria-live="polite"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Use PRIVA-HUB Wi-Fi. Acknowledgements confirm a node processed the GPIO command, not that the electrical appliance changed state. Do not use for safety-critical loads.</p><button onclick="refreshRoomStatus()">Refresh Node Status</button><div id="discovered-nodes"></div><p id="rooms-hub-status" class="muted"></p></div></section>
-<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button> <button onclick="checkConnection()">Check Connection</button><p class="muted">Hub Token: read 32 characters from S3 Serial Monitor after flashing. Token is private.</p><input id="hub-token" type="password" maxlength="32" placeholder="Hub Token"><button onclick="saveHubAccess()">Save Token</button><h2>Hub Wi-Fi Configuration</h2><p class="muted">Changes the Hub Wi-Fi name/password only. After saving, the Hub restarts. This does not configure home router Wi-Fi.</p><input id="hub-ap-name" maxlength="32" placeholder="New Hub Wi-Fi Name"><input id="hub-ap-pass" type="password" maxlength="63" placeholder="New Wi-Fi password (12+ characters)"><button onclick="saveHubWifi()">Update Hub Wi-Fi</button><p id="connection-diagnostics" class="muted">Local connection status not checked</p><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>Avatars</h2><p>Home: thumbs-up, Listening: victory sign, Thinking: finger to cheek. No AI API key needed for relay control.</p></div></section>
+<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button> <button onclick="checkConnection()">Check Connection</button><p class="muted">Hub Token: read 32 characters from S3 Serial Monitor after flashing. Token is private.</p><input id="hub-token" type="password" maxlength="32" placeholder="Hub Token"><button onclick="saveHubAccess()">Save Token</button><h2>Hub Wi-Fi Configuration</h2><p class="muted">Changes the Hub Wi-Fi name/password only. After saving, the Hub restarts. This does not configure home router Wi-Fi.</p><input id="hub-ap-name" maxlength="32" placeholder="New Hub Wi-Fi Name"><input id="hub-ap-pass" type="password" maxlength="63" placeholder="New Wi-Fi password (12+ characters)"><button onclick="saveHubWifi()">Update Hub Wi-Fi</button><p id="connection-diagnostics" class="muted">Local connection status not checked</p><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>Avatar Manager · Mood-wise</h2><p>Upload your own image for each mood. Nothing is preloaded. Images are stored privately on this phone and remain after restarting the app.</p><div id="avatar-manager"></div><p id="avatar-manager-message" class="muted" aria-live="polite"></p></div></section>
 <div class="foot">Designed by Arpan Bariya</div></main>
 <nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
 <script>
 function chatSend(){const input=document.getElementById('chatinput'),log=document.getElementById('chatlog');const t=input.value.trim();if(!t)return;input.value='';log.textContent+='\nYou: '+t;const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x)&&/(relay|रिले|light|लाइट)/.test(x)){sendRelay(false);log.textContent+='\nPriva: Sending OFF to local hub (not yet acknowledged).'}else if(/(चालू|ऑन|on)/.test(x)&&/(relay|रिले|light|लाइट)/.test(x)){sendRelay(true);log.textContent+='\nPriva: Sending ON to local hub (not yet acknowledged).'}else{log.textContent+='\nPriva: Only relay ON/OFF commands are available here.'}log.scrollTop=log.scrollHeight}
-const poses={home:'__HOME_AVATAR__',thinking:'__THINKING_AVATAR__',listening:'__LISTENING_AVATAR__'};
-function setPose(state){document.getElementById('priva-avatar').src=poses[state]||poses.home}
+const moodNames=['home','listening','thinking','speaking','happy','sad','angry'];
+const moodImages={};
+let currentMood='home';
+function avatarMessage(text){document.getElementById('avatar-manager-message').textContent=text}
+function setPose(state){
+  const mood=moodNames.includes(state)?state:'home';
+  currentMood=mood;
+  const selected=moodImages[mood]||moodImages.home||'';
+  const img=document.getElementById('priva-avatar');
+  const placeholder=document.getElementById('avatar-placeholder');
+  if(selected){img.src=selected;img.style.display='block';placeholder.style.display='none'}
+  else{img.removeAttribute('src');img.style.display='none';placeholder.style.display='grid'}
+}
+function avatarChanged(mood,data){
+  if(!moodNames.includes(mood)||!data.startsWith('data:image/'))return;
+  moodImages[mood]=data;
+  avatarMessage(mood+' avatar saved on this phone');
+  renderAvatarManager();setPose(currentMood);
+}
+function removeAvatar(mood){
+  if(PrivaVoice.clearAvatar(mood)){
+    delete moodImages[mood];avatarMessage(mood+' image removed');
+    renderAvatarManager();setPose(currentMood)
+  }else avatarMessage('Cannot delete avatar');
+}
+function renderAvatarManager(){
+  const parent=document.getElementById('avatar-manager');parent.textContent='';
+  moodNames.forEach(mood=>{
+    const card=document.createElement('div');card.className='row';card.style.margin='14px 0';card.style.flexWrap='wrap';
+    const name=document.createElement('strong');name.textContent=mood.charAt(0).toUpperCase()+mood.slice(1);
+    const preview=document.createElement('img');preview.alt=mood+' avatar preview';
+    preview.style.cssText='height:62px;width:62px;object-fit:contain;border-radius:12px;background:#111';
+    if(moodImages[mood])preview.src=moodImages[mood];else preview.style.visibility='hidden';
+    const choose=document.createElement('button');choose.textContent=moodImages[mood]?'Change':'Add Image';
+    choose.onclick=()=>PrivaVoice.pickAvatar(mood);
+    const remove=document.createElement('button');remove.textContent='Remove';remove.disabled=!moodImages[mood];
+    remove.onclick=()=>removeAvatar(mood);
+    const test=document.createElement('button');test.textContent='Preview';test.onclick=()=>setPose(mood);
+    card.append(name,preview,choose,remove,test);parent.appendChild(card)
+  })
+}
+function initAvatarManager(){
+  moodNames.forEach(mood=>{
+    try{const src=PrivaVoice.loadAvatar(mood);if(src)moodImages[mood]=src}catch(e){}
+  });
+  renderAvatarManager();setPose('home')
+}
 function voiceEvent(state){setPose(state==='Listening'?'listening':state==='Thinking'?'thinking':'home');document.getElementById('voice-state').textContent=state;document.body.classList.toggle('speaking',state==='Listening')}
 function listenPriva(){voiceEvent('Starting microphone...');if(window.PrivaVoice)PrivaVoice.listen(document.getElementById('voice-lang').value)}
 function heardText(t){document.getElementById('heard').textContent='You said: '+t;voiceEvent('Thinking');const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x))sendRelay(false);else if(/(चालू|ऑन|on)/.test(x))sendRelay(true)}
@@ -279,7 +391,7 @@ function relayResult(id,message){
   if(!pending)return;
   pendingRelayCommands.delete(id);
   if(pending.label.isConnected)pending.label.textContent=message;
-  if(!pendingRelayCommands.size)setPose('home');
+  if(!pendingRelayCommands.size)setPose(message.includes('ACK confirmed')?'happy':'sad');
   requestHubPoll();
 }
 function sendRelay(on){
@@ -288,7 +400,7 @@ function sendRelay(on){
   requestRelay(node,relay,on,document.getElementById('relay-message'));
 }
 function refreshNodes(){requestHubPoll()}
-function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('home');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak'},4500)}
+function speakPriva(){setPose('speaking');const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('speaking');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak';setPose('home')},4500)}
 function tab(id){if(id==='home'||id==='settings')checkConnection();if(id==='rooms'){refreshRoomStatus();discoverRoomNodes();refreshLiveRelayStates();}document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
 function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x;checkConnection()}
 document.getElementById('hub').value=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
@@ -435,6 +547,7 @@ function addRoom(){
 function refreshRoomStatus(){requestHubPoll()}
 setupRoomNodes();
 renderRooms();
+initAvatarManager();
 checkConnection();
 setInterval(requestHubPoll,6000);
 </script></body></html>
