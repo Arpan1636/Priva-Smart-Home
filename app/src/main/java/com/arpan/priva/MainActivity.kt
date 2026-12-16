@@ -7,13 +7,33 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
+import android.webkit.JavascriptInterface
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), TextToSpeech.OnInitListener {
+    private var speech: TextToSpeech? = null
+    override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) speech?.language = Locale.forLanguageTag("hi-IN") }
+    inner class VoiceBridge {
+        @JavascriptInterface fun speak(message: String, lang: String) {
+            runOnUiThread {
+                val t = speech ?: return@runOnUiThread
+                val tag = if (lang in listOf("hi-IN", "gu-IN", "en-IN")) lang else "hi-IN"
+                t.language = Locale.forLanguageTag(tag)
+                t.setSpeechRate(0.9f)
+                t.setPitch(0.92f)
+                t.speak(message.take(500), TextToSpeech.QUEUE_FLUSH, null, "priva-voice")
+            }
+        }
+    }
+    override fun onDestroy() { speech?.stop(); speech?.shutdown(); super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        speech = TextToSpeech(this, this)
         val view = WebView(this)
         view.setBackgroundColor(Color.rgb(7, 9, 14))
         view.webViewClient = WebViewClient()
+        view.addJavascriptInterface(VoiceBridge(), "PrivaVoice")
         view.webChromeClient = WebChromeClient()
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
@@ -30,7 +50,7 @@ class MainActivity : Activity() {
 :root{color-scheme:dark;--bg:#07090e;--panel:#161b25;--line:#343a48;--txt:#f6f7fb;--muted:#a2a9b8}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -12%,#27324b 0,transparent 46%),var(--bg);color:var(--txt);font:15px system-ui,sans-serif}
 main{max-width:520px;margin:auto;padding:28px 18px 110px}.top{display:flex;justify-content:space-between;align-items:center}.brand{font-size:24px;font-weight:800;letter-spacing:3px}.pill{border:1px solid var(--line);border-radius:40px;padding:8px 12px;color:var(--muted);font-size:12px}
-.hero{text-align:center;padding:28px 8px 20px}.avatar{height:174px;width:174px;margin:0 auto 20px;border-radius:50%;background:radial-gradient(circle,#283246,#10151e 72%);border:1px solid #536077;overflow:hidden;animation:float 4s ease-in-out infinite}.avatar svg{width:100%;height:100%}
+.hero{text-align:center;padding:28px 8px 20px}.avatar{height:285px;width:285px;margin:0 auto 20px;border-radius:0;background:transparent;border:0;overflow:visible;animation:float 4s ease-in-out infinite}.avatar svg{width:100%;height:100%;filter:drop-shadow(0 15px 22px #637da855)}body{transition:background .6s ease}.voicewave{letter-spacing:5px;color:#a6bfe9;margin:15px auto;font-size:22px}.speaking .voicewave{animation:float 1.2s ease-in-out infinite}
 @keyframes float{50%{transform:translateY(-9px);filter:drop-shadow(0 6px 9px #729ad355)}}
 h1{font-size:25px;margin:8px 0}p{color:var(--muted);line-height:1.5}.card{background:linear-gradient(145deg,#1b202b,#11151d);border:1px solid var(--line);border-radius:23px;padding:20px;margin:15px 0;box-shadow:0 14px 35px #0003}
 h2{font-size:17px;margin:0 0 12px}.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.muted{color:var(--muted);font-size:13px}
@@ -39,14 +59,15 @@ button,input{font:inherit}button{border:1px solid #536078;background:#242c3b;col
 .page{display:none}.page.active{display:block}.foot{text-align:right;font-size:11px;color:#828b9b;margin-top:24px}
 </style></head><body><main>
 <div class="top"><div class="brand">PRIVA <span style="color:#a6bfe9">AI</span></div><span class="pill">● Local-first</span></div>
-<section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva avatar with glasses and thoughtful pose"><svg viewBox="0 0 160 170" xmlns="http://www.w3.org/2000/svg"><path d="M24 130 Q2 68 35 30 Q80 -6 122 29 Q156 65 137 144 L117 153 L40 154Z" fill="#241b23" stroke="#63525c" stroke-width="3"/><ellipse cx="81" cy="78" rx="48" ry="53" fill="#f8bfa4"/><path d="M34 68 Q28 15 79 18 Q129 14 130 67 Q105 40 83 38 Q52 40 34 68Z" fill="#33272f"/><g fill="none" stroke="#29252d" stroke-width="5"><circle cx="57" cy="79" r="21"/><circle cx="103" cy="79" r="21"/><path d="M78 78h5"/></g><g fill="#28232d"><circle cx="59" cy="80" r="9"/><circle cx="103" cy="80" r="9"/></g><g fill="#fff"><circle cx="62" cy="76" r="4"/><circle cx="106" cy="76" r="4"/></g><path d="M70 110 Q81 119 92 108" stroke="#9d5257" stroke-width="3" fill="none"/><path d="M36 144 Q78 123 122 145 L130 170 H29Z" fill="#d2d2d5"/><path d="M38 143v27m22-35v35m22-36v36m22-34v34m19-27v27M31 154h96" stroke="#34343a" stroke-width="6"/><path d="M110 150 Q104 127 116 119 Q122 114 126 121 Q129 127 121 132 L122 153" fill="#f8bfa4" stroke="#c68b76" stroke-width="2"/></svg></div><h1>Hello, I'm Priva</h1><p>Your personal smart home assistant</p></div>
+<section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva avatar with glasses and thoughtful pose"><svg viewBox="0 0 160 170" xmlns="http://www.w3.org/2000/svg"><path d="M24 130 Q2 68 35 30 Q80 -6 122 29 Q156 65 137 144 L117 153 L40 154Z" fill="#241b23" stroke="#63525c" stroke-width="3"/><ellipse cx="81" cy="78" rx="48" ry="53" fill="#f8bfa4"/><path d="M34 68 Q28 15 79 18 Q129 14 130 67 Q105 40 83 38 Q52 40 34 68Z" fill="#33272f"/><g fill="none" stroke="#29252d" stroke-width="5"><circle cx="57" cy="79" r="21"/><circle cx="103" cy="79" r="21"/><path d="M78 78h5"/></g><g fill="#28232d"><circle cx="59" cy="80" r="9"/><circle cx="103" cy="80" r="9"/></g><g fill="#fff"><circle cx="62" cy="76" r="4"/><circle cx="106" cy="76" r="4"/></g><path d="M70 110 Q81 119 92 108" stroke="#9d5257" stroke-width="3" fill="none"/><path d="M36 144 Q78 123 122 145 L130 170 H29Z" fill="#d2d2d5"/><path d="M38 143v27m22-35v35m22-36v36m22-34v34m19-27v27M31 154h96" stroke="#34343a" stroke-width="6"/><path d="M110 150 Q104 127 116 119 Q122 114 126 121 Q129 127 121 132 L122 153" fill="#f8bfa4" stroke="#c68b76" stroke-width="2"/></svg></div><h1>Hello, I'm Priva</h1><p>Your personal smart home assistant</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
 <div class="card"><div class="row"><h2>Smart Home</h2><span class="muted">Not connected</span></div><p>Room and relay controls will become available after connecting a compatible ESP32 hub.</p><button disabled>Relay ON</button> <button disabled>Relay OFF</button></div>
-<div class="card"><h2>Voice Assistant</h2><p>Voice recognition and Hindi, Gujarati and English conversations are planned for the next integration stage.</p><button disabled>Talk to Priva</button></div></section>
+<div class="card"><h2>Voice Assistant</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; microphone conversations are not active yet.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242c3b;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button></div></section>
 <section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Offline rooms</h2><p>Save room names locally. Relay switching remains disabled until an ESP32 hub is connected.</p><input id="roomname" maxlength="32" placeholder="Room name"><button onclick="addRoom()">Add room</button><p id="roommsg" class="muted"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>No hub is paired yet. Relay switching is intentionally disabled until the connection protocol is configured and verified.</p></div></section>
-<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Store your local ESP32 hub address for the upcoming offline control integration.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>AI & Avatar</h2><p>Illustrated avatar preview is active. Provider API management and microphone permissions are not enabled in this build. Do not enter API keys here.</p></div></section>
+<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Store your local ESP32 hub address for the upcoming offline control integration.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>AI & Avatar</h2><p>Large animated illustrated avatar and Android voice preview are active. Original uploaded avatar PNGs and AI provider management are not yet integrated. Do not enter API keys here.</p></div></section>
 <div class="foot">Designed by Arpan Bariya</div></main>
 <nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
 <script>
+function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#39354d,#07090e 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak'},4500)}
 function tab(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
 function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x}
 document.getElementById('hub').value=localStorage.getItem('priva_hub_ip')||'';
