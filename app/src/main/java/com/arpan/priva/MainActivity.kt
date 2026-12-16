@@ -326,7 +326,14 @@ function chatSend(){
   log.textContent+='\nPriva: '+result;log.scrollTop=log.scrollHeight;
 }
 function normalizeCommand(value){
-  return String(value||'').toLocaleLowerCase().replace(/[.,!?।،:;]/g,' ').replace(/\s+/g,' ').trim();
+  return String(value||'').toLocaleLowerCase()
+    .replace(/बेडरूम|બેડરૂમ/g,' bedroom ')
+    .replace(/हॉल|होल|હોલ/g,' hall ')
+    .replace(/किचन|કિચન/g,' kitchen ')
+    .replace(/लाइट|लाईट|લાઇટ/g,' light ')
+    .replace(/फैन|फेन|पंखा|પંખો|ફેન|પંખા/g,' fan ')
+    .replace(/रिले|રિલે/g,' relay ')
+    .replace(/[.,!?।،:;]/g,' ').replace(/\s+/g,' ').trim();
 }
 function hasPhrase(text,name){
   const q=normalizeCommand(name);return q&&(' '+text+' ').includes(' '+q+' ');
