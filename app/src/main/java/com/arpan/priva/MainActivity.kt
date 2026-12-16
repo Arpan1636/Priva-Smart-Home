@@ -11,12 +11,43 @@ import android.webkit.JavascriptInterface
 import java.net.HttpURLConnection
 import java.net.URL
 import android.speech.tts.TextToSpeech
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.RecognitionListener
+import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import java.util.Locale
 
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var speech: TextToSpeech? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var pageView: WebView? = null
+    private fun sendJs(js: String) { runOnUiThread { pageView?.evaluateJavascript(js, null) } }
+    private fun startListening(lang: String) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { sendJs("voiceEvent('Speech recognition unavailable')"); return }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 23); sendJs("voiceEvent('Allow microphone, then tap Listen again')"); return }
+        recognizer?.destroy()
+        recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        recognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) { sendJs("voiceEvent('Listening')") }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(r: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() { sendJs("voiceEvent('Thinking')") }
+            override fun onError(e: Int) { sendJs("voiceEvent('Speech error ' + " + e + ")") }
+            override fun onResults(b: Bundle?) { val t = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""; sendJs("heardText(" + org.json.JSONObject.quote(t) + ")") }
+            override fun onPartialResults(b: Bundle?) {}
+            override fun onEvent(t: Int, b: Bundle?) {}
+        })
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if(lang in listOf("hi-IN","gu-IN","en-IN")) lang else "hi-IN")
+        recognizer?.startListening(i)
+    }
     override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) speech?.language = Locale.forLanguageTag("hi-IN") }
     inner class VoiceBridge {
+        @JavascriptInterface fun listen(lang: String) { runOnUiThread { startListening(lang) } }
         @JavascriptInterface fun relay(host: String, enabled: Boolean): String {
             val parts = host.split(".")
             if (parts.size != 4 || parts.any { part -> part.toIntOrNull()?.let { n -> n in 0..255 } != true }) return "Invalid hub IP"
@@ -39,11 +70,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         }
     }
-    override fun onDestroy() { speech?.stop(); speech?.shutdown(); super.onDestroy() }
+    override fun onDestroy() { recognizer?.destroy(); speech?.stop(); speech?.shutdown(); super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         speech = TextToSpeech(this, this)
         val view = WebView(this)
+        pageView = view
         view.setBackgroundColor(Color.rgb(7, 9, 14))
         view.webViewClient = WebViewClient()
         view.addJavascriptInterface(VoiceBridge(), "PrivaVoice")
@@ -74,12 +106,15 @@ button,input{font:inherit}button{border:1px solid #555;background:#242424;color:
 <div class="top"><div class="brand">PRIVA <span style="color:#d0d0d0">AI</span></div><span class="pill">● Local-first</span></div>
 <section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva avatar with glasses and thoughtful pose"><svg viewBox="0 0 160 170" xmlns="http://www.w3.org/2000/svg"><path d="M24 130 Q2 68 35 30 Q80 -6 122 29 Q156 65 137 144 L117 153 L40 154Z" fill="#241b23" stroke="#63525c" stroke-width="3"/><ellipse cx="81" cy="78" rx="48" ry="53" fill="#f8bfa4"/><path d="M34 68 Q28 15 79 18 Q129 14 130 67 Q105 40 83 38 Q52 40 34 68Z" fill="#33272f"/><g fill="none" stroke="#29252d" stroke-width="5"><circle cx="57" cy="79" r="21"/><circle cx="103" cy="79" r="21"/><path d="M78 78h5"/></g><g fill="#28232d"><circle cx="59" cy="80" r="9"/><circle cx="103" cy="80" r="9"/></g><g fill="#fff"><circle cx="62" cy="76" r="4"/><circle cx="106" cy="76" r="4"/></g><path d="M70 110 Q81 119 92 108" stroke="#9d5257" stroke-width="3" fill="none"/><path d="M36 144 Q78 123 122 145 L130 170 H29Z" fill="#d2d2d5"/><path d="M38 143v27m22-35v35m22-36v36m22-34v34m19-27v27M31 154h96" stroke="#34343a" stroke-width="6"/><path d="M110 150 Q104 127 116 119 Q122 114 126 121 Q129 127 121 132 L122 153" fill="#f8bfa4" stroke="#c68b76" stroke-width="2"/></svg></div><h1>Hello, I'm Priva</h1><p>Your personal smart home assistant</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
 <div class="card"><div class="row"><h2>Smart Home</h2><span class="muted">Not connected</span></div><p>Connect to PRIVA-HUB Wi-Fi and set hub IP to 192.168.4.1 in Settings. Relay 1 commands work locally without an AI API.</p><button onclick="sendRelay(true)">Relay ON</button> <button onclick="sendRelay(false)">Relay OFF</button><p id="relay-message" class="muted" aria-live="polite"></p></div>
-<div class="card"><h2>Voice Assistant</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; microphone conversations are not active yet.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242c3b;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button></div></section>
+<div class="card"><h2>Voice Assistant</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; microphone conversations are not active yet.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242c3b;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button> <button onclick="listenPriva()">🎙 Listen</button><p id="heard" class="muted"></p></div></section>
 <section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Offline rooms</h2><p>Save room names locally. Relay switching remains disabled until an ESP32 hub is connected.</p><input id="roomname" maxlength="32" placeholder="Room name"><button onclick="addRoom()">Add room</button><p id="roommsg" class="muted"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Local hub control uses ESP32-S3 HTTP and ESP-NOW relay nodes. Commands are not delivery-confirmed. Do not use for safety-critical loads.</p></div></section>
 <section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>AI & Avatar</h2><p>Large animated illustrated avatar and Android voice preview are active. Original uploaded avatar PNGs and AI provider management are not yet integrated. Do not enter API keys here.</p></div></section>
 <div class="foot">Designed by Arpan Bariya</div></main>
 <nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
 <script>
+function voiceEvent(state){document.getElementById('voice-state').textContent=state;document.body.classList.toggle('speaking',state==='Listening')}
+function listenPriva(){voiceEvent('Starting microphone...');if(window.PrivaVoice)PrivaVoice.listen(document.getElementById('voice-lang').value)}
+function heardText(t){document.getElementById('heard').textContent='You said: '+t;voiceEvent('Heard your voice');const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x))sendRelay(false);else if(/(चालू|ऑन|on)/.test(x))sendRelay(true)}
 function sendRelay(on){const host=localStorage.getItem('priva_hub_ip');const msg=document.getElementById('relay-message');if(!host){msg.textContent='Set hub IP in Settings first';return}msg.textContent='Sending...';setTimeout(()=>{msg.textContent=PrivaVoice.relay(host,on)},30)}
 function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak'},4500)}
 function tab(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
