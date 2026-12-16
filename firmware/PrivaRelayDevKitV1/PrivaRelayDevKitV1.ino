@@ -6,7 +6,9 @@
 // Uses the SAME packet format and channel as PrivaHubS3.
 // Set a DIFFERENT NODE_ID for each board (1..8).
 #define NODE_ID 2
-#define RELAY_PIN 26
+// One relay per pin; set RELAY_COUNT 1..4 for installed modules.
+#define RELAY_COUNT 4
+const uint8_t RELAY_PINS[4]={26,25,27,33};
 #define RELAY_ACTIVE_LOW 1
 
 static const uint8_t CHANNEL = 6;
@@ -21,7 +23,7 @@ struct __attribute__((packed)) Packet {
   uint32_t seq;
 };
 
-volatile uint8_t relayState = 0;
+volatile uint8_t relayState[4] = {0,0,0,0};
 
 void onPacket(const esp_now_recv_info_t *info,
               const uint8_t *data, int len) {
@@ -31,25 +33,25 @@ void onPacket(const esp_now_recv_info_t *info,
   memcpy(&cmd, data, sizeof(cmd));
 
   if (cmd.kind != 1 || cmd.node != NODE_ID ||
-      cmd.relay != 1 || cmd.state > 1) return;
+      cmd.relay < 1 || cmd.relay > RELAY_COUNT || cmd.state > 1) return;
 
-  digitalWrite(RELAY_PIN,
-      RELAY_ACTIVE_LOW ?
-      (cmd.state ? LOW : HIGH) :
-      (cmd.state ? HIGH : LOW));
-
-  relayState = cmd.state;
+  int idx = cmd.relay - 1;
+  digitalWrite(RELAY_PINS[idx], RELAY_ACTIVE_LOW ?
+    (cmd.state ? LOW : HIGH) : (cmd.state ? HIGH : LOW));
+  relayState[idx] = cmd.state;
 
   // ACK confirms GPIO instruction only, not electrical load feedback.
-  Packet ack = {2, NODE_ID, 1, cmd.state, cmd.seq};
+  Packet ack = {2, NODE_ID, cmd.relay, cmd.state, cmd.seq};
   esp_now_send(BROADCAST_MAC,
                (const uint8_t*)&ack, sizeof(ack));
 }
 
 void setup() {
   // Keep relay OFF at boot.
-  digitalWrite(RELAY_PIN, RELAY_ACTIVE_LOW ? HIGH : LOW);
-  pinMode(RELAY_PIN, OUTPUT);
+  for (int i=0;i<RELAY_COUNT;i++) {
+    digitalWrite(RELAY_PINS[i], RELAY_ACTIVE_LOW ? HIGH : LOW);
+    pinMode(RELAY_PINS[i], OUTPUT);
+  }
 
   Serial.begin(115200);
   WiFi.mode(WIFI_STA);
@@ -80,10 +82,11 @@ void loop() {
   static unsigned long lastHeartbeat = 0;
   if (millis() - lastHeartbeat >= 5000UL) {
     lastHeartbeat = millis();
-    Packet heartbeat = {3, NODE_ID, 1, relayState, 0};
-    esp_now_send(BROADCAST_MAC,
-                 (const uint8_t*)&heartbeat,
-                 sizeof(heartbeat));
+    for(int r=0;r<RELAY_COUNT;r++){
+      Packet heartbeat = {3, NODE_ID, (uint8_t)(r+1), relayState[r], 0};
+      esp_now_send(BROADCAST_MAC, (const uint8_t*)&heartbeat, sizeof(heartbeat));
+      delay(10);
+    }
   }
   delay(50);
 }
