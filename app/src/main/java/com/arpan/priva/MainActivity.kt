@@ -58,7 +58,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (requestCode != avatarPickRequest) return
         val mood = pickingMood
         pickingMood = null
-        if (resultCode != RESULT_OK || data?.data == null || mood !in avatarMoods) return
+        if (resultCode != RESULT_OK || data?.data == null || mood == null || mood !in avatarMoods) return
         try {
             val uri = data.data!!
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -400,7 +400,7 @@ function sendRelay(on){
   requestRelay(node,relay,on,document.getElementById('relay-message'));
 }
 function refreshNodes(){requestHubPoll()}
-function speakPriva(){setPose('speaking');const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('speaking');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak';setPose('home')},4500)}
+function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('speaking');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak';setPose('home')},4500)}
 function tab(id){if(id==='home'||id==='settings')checkConnection();if(id==='rooms'){refreshRoomStatus();discoverRoomNodes();refreshLiveRelayStates();}document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
 function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x;checkConnection()}
 document.getElementById('hub').value=localStorage.getItem('priva_hub_ip')||'192.168.4.1';
