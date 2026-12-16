@@ -6,6 +6,7 @@
 #define NODE_ID 1
 #define RELAY_PIN 5
 #define RELAY_ACTIVE_LOW 1
+volatile uint8_t relayState = 0;
 static const int CHANNEL=6;
 const uint8_t broadcastMac[6]={255,255,255,255,255,255};
 struct __attribute__((packed)) Packet {
@@ -18,6 +19,7 @@ void onPacket(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   memcpy(&cmd,data,sizeof(cmd));
   if (cmd.kind!=1 || cmd.node!=NODE_ID || cmd.relay!=1 || cmd.state>1) return;
   digitalWrite(RELAY_PIN, RELAY_ACTIVE_LOW ? (cmd.state ? LOW : HIGH) : (cmd.state ? HIGH : LOW));
+  relayState = cmd.state;
   // ACK confirms the GPIO command, not electrical load feedback.
   Packet ack={2,(uint8_t)NODE_ID,1,cmd.state,cmd.seq};
   esp_now_send(broadcastMac,(const uint8_t*)&ack,sizeof(ack));
@@ -37,4 +39,13 @@ void setup() {
   Serial.begin(115200);
   Serial.printf("Priva C3 node %d ready\n",NODE_ID);
 }
-void loop(){delay(1000);}
+void loop(){
+  // Periodic heartbeat enables automatic node discovery and reconnection reporting.
+  static unsigned long lastHeartbeat = 0;
+  if (millis() - lastHeartbeat >= 5000UL) {
+    lastHeartbeat = millis();
+    Packet heartbeat = {3, (uint8_t)NODE_ID, 1, relayState, 0};
+    esp_now_send(broadcastMac, (const uint8_t*)&heartbeat, sizeof(heartbeat));
+  }
+  delay(50);
+}
