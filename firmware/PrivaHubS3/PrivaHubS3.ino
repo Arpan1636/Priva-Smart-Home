@@ -2,10 +2,91 @@
 #include <WebServer.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+
+static const int CHANNEL = 6;
+static const int MAX_NODES = 8;
+static const uint8_t broadcastMac[6] = {255,255,255,255,255,255};
 WebServer server(80);
-struct Message { uint8_t relay; uint8_t state; };
-const uint8_t dest[6]={255,255,255,255,255,255};
-void status(){server.send(200,"application/json","{\"hub\":true}");}
-void control(){if(server.arg("id")!="1"){server.send(400,"text/plain","Invalid relay");return;}Message m={1,(uint8_t)(server.arg("state")=="1")};esp_err_t e=esp_now_send(dest,(uint8_t*)&m,sizeof(m));server.send(e==ESP_OK?200:503,"text/plain",e==ESP_OK?"Sent (not acknowledged)":"Send failed");}
-void setup(){Serial.begin(115200);WiFi.mode(WIFI_AP_STA);WiFi.softAP("PRIVA-HUB","priva1234",6);esp_wifi_set_channel(6,WIFI_SECOND_CHAN_NONE);if(esp_now_init()!=ESP_OK)return;esp_now_peer_info_t p={};memcpy(p.peer_addr,dest,6);p.channel=6;esp_now_add_peer(&p);server.on("/api/status",status);server.on("/api/relay",control);server.begin();}
-void loop(){server.handleClient();}
+
+// Same packet format on ESP32-S3 hub and ESP32-C3 nodes.
+struct __attribute__((packed)) Packet {
+  uint8_t kind;   // 1=command, 2=ack
+  uint8_t node;   // 1..8
+  uint8_t relay;  // currently relay #1 per node
+  uint8_t state;  // 0=off, 1=on
+  uint32_t seq;
+};
+volatile uint32_t lastAckSeq = 0;
+volatile uint8_t lastAckNode = 0, lastAckState = 0;
+uint32_t nextSequence = 1;
+unsigned long seenAt[MAX_NODES + 1] = {};
+int knownState[MAX_NODES + 1];
+
+void onPacket(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+  if (len != (int)sizeof(Packet) || !info) return;
+  Packet msg;
+  memcpy(&msg, data, sizeof(msg));
+  if (msg.kind != 2 || msg.node < 1 || msg.node > MAX_NODES || msg.relay != 1) return;
+  // Callback runs on the Wi-Fi task: keep it short.
+  lastAckNode = msg.node;
+  lastAckState = msg.state;
+  lastAckSeq = msg.seq; // write this last
+}
+
+void status() {
+  String out = "{\"hub\":true,\"nodes\":[";
+  for (int n=1; n<=MAX_NODES; n++) {
+    if (n>1) out += ",";
+    bool online = seenAt[n] != 0 && millis() - seenAt[n] < 30000UL;
+    out += "{\"id\":" + String(n) + ",\"online\":" + String(online ? "true" : "false");
+    out += ",\"state\":" + String(knownState[n]) + "}";
+  }
+  out += "]}";
+  server.send(200, "application/json", out);
+}
+void control() {
+  int node = server.arg("node").toInt();
+  if (node < 1 || node > MAX_NODES || server.arg("id") != "1" ||
+      (server.arg("state") != "0" && server.arg("state") != "1")) {
+    server.send(400, "application/json", "{\"error\":\"Invalid node, relay or state\"}");
+    return;
+  }
+  Packet cmd = {1, (uint8_t)node, 1, (uint8_t)(server.arg("state") == "1"), nextSequence++};
+  lastAckSeq = 0;
+  esp_err_t err = esp_now_send(broadcastMac, (const uint8_t*)&cmd, sizeof(cmd));
+  if (err != ESP_OK) {
+    server.send(503, "application/json", "{\"confirmed\":false,\"error\":\"ESP-NOW send failed\"}");
+    return;
+  }
+  const unsigned long beginWait = millis();
+  while (millis() - beginWait < 850UL) {
+    if (lastAckSeq == cmd.seq && lastAckNode == cmd.node && lastAckState == cmd.state) {
+      knownState[node] = cmd.state;
+      seenAt[node] = millis();
+      server.send(200, "application/json", "{\"confirmed\":true,\"node\":" +
+          String(node) + ",\"state\":" + String(cmd.state) + "}");
+      return;
+    }
+    delay(5);
+  }
+  server.send(504, "application/json", "{\"confirmed\":false,\"error\":\"No relay ACK received\"}");
+}
+void setup() {
+  Serial.begin(115200);
+  for (int n=0;n<=MAX_NODES;n++) knownState[n]=-1;
+  WiFi.mode(WIFI_AP_STA);
+  if (!WiFi.softAP("PRIVA-HUB", "priva1234", CHANNEL)) Serial.println("AP failed");
+  esp_wifi_set_channel(CHANNEL, WIFI_SECOND_CHAN_NONE);
+  if (esp_now_init() != ESP_OK) { Serial.println("ESP-NOW failed"); return; }
+  esp_now_register_recv_cb(onPacket);
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, broadcastMac, 6);
+  peer.channel = CHANNEL;
+  peer.encrypt = false;
+  esp_now_add_peer(&peer);
+  server.on("/api/status", HTTP_GET, status);
+  server.on("/api/relay", HTTP_GET, control);
+  server.begin();
+  Serial.println("PRIVA-HUB 192.168.4.1 started");
+}
+void loop() { server.handleClient(); }
