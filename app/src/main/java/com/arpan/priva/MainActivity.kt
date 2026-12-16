@@ -1,4 +1,3 @@
-
 package com.arpan.priva
 
 import android.app.Activity
@@ -6,78 +5,52 @@ import android.os.Bundle
 import android.graphics.Color
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 
 class MainActivity : Activity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val view = WebView(this)
+        view.setBackgroundColor(Color.rgb(7, 9, 14))
+        view.webViewClient = WebViewClient()
+        view.webChromeClient = WebChromeClient()
+        view.settings.javaScriptEnabled = true
+        view.settings.domStorageEnabled = true
+        view.settings.cacheMode = WebSettings.LOAD_DEFAULT
+        setContentView(view)
+        view.loadDataWithBaseURL("https://priva.local/", PAGE, "text/html", "UTF-8", null)
+    }
 
-        val webView = WebView(this)
-        webView.setBackgroundColor(Color.BLACK)
-        webView.webViewClient = WebViewClient()
-        webView.settings.javaScriptEnabled = true
-
-        setContentView(webView)
-
-        webView.loadDataWithBaseURL(
-            null,
-            """
-            <!DOCTYPE html>
-            <html>
-            <head>
-                <meta name="viewport"
-                      content="width=device-width, initial-scale=1">
-                <style>
-                    body {
-                        background: #08090d;
-                        color: white;
-                        font-family: sans-serif;
-                        text-align: center;
-                        padding: 25px;
-                    }
-                    .card {
-                        background: #191b23;
-                        border: 1px solid #393b45;
-                        border-radius: 22px;
-                        padding: 25px;
-                        margin-top: 25px;
-                    }
-                    h1 { color: #ffffff; }
-                    p { color: #aaaaaa; }
-                    button {
-                        background: #ffffff;
-                        color: #111111;
-                        border: none;
-                        border-radius: 15px;
-                        padding: 15px 25px;
-                        font-size: 16px;
-                        margin: 8px;
-                    }
-                </style>
-            </head>
-            <body>
-                <h1>PRIVA AI</h1>
-                <p>Your Personal Smart Home Assistant</p>
-
-                <div class="card">
-                    <h2>Smart Home</h2>
-                    <p>Relay controls coming soon</p>
-                    <button disabled>Relay ON</button>
-                    <button disabled>Relay OFF</button>
-                </div>
-
-                <div class="card">
-                    <h2>Voice Assistant</h2>
-                    <p>Voice integration coming soon</p>
-                </div>
-
-                <p>Designed by Arpan Bariya</p>
-            </body>
-            </html>
-            """.trimIndent(),
-            "text/html",
-            "UTF-8",
-            null
-        )
+    companion object {
+        private val PAGE = """
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#07090e;--panel:#161b25;--line:#343a48;--txt:#f6f7fb;--muted:#a2a9b8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -12%,#27324b 0,transparent 46%),var(--bg);color:var(--txt);font:15px system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:28px 18px 110px}.top{display:flex;justify-content:space-between;align-items:center}.brand{font-size:24px;font-weight:800;letter-spacing:3px}.pill{border:1px solid var(--line);border-radius:40px;padding:8px 12px;color:var(--muted);font-size:12px}
+.hero{text-align:center;padding:28px 8px 20px}.orb{height:156px;width:156px;border-radius:50%;margin:0 auto 20px;background:radial-gradient(circle at 30% 28%,#fff 0%,#bac9ed 9%,#6e8cbd 29%,#273d64 58%,#080d18 76%);box-shadow:0 0 35px #729ad355,inset -15px -20px 30px #080d18;animation:float 4s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-9px);box-shadow:0 0 50px #8cb2ed77,inset -15px -20px 30px #080d18}}
+h1{font-size:25px;margin:8px 0}p{color:var(--muted);line-height:1.5}.card{background:linear-gradient(145deg,#1b202b,#11151d);border:1px solid var(--line);border-radius:23px;padding:20px;margin:15px 0;box-shadow:0 14px 35px #0003}
+h2{font-size:17px;margin:0 0 12px}.row{display:flex;justify-content:space-between;align-items:center;gap:12px}.muted{color:var(--muted);font-size:13px}
+button,input{font:inherit}button{border:1px solid #536078;background:#242c3b;color:white;padding:12px 15px;border-radius:13px;cursor:pointer}button.primary{background:white;color:#111827;font-weight:700;border:0}button:disabled{opacity:.45}input{width:100%;background:#0c111a;border:1px solid #4a5365;color:white;border-radius:12px;padding:13px;margin:10px 0}
+.tabs{position:fixed;bottom:0;left:0;right:0;background:#0b0f17ed;border-top:1px solid #333b49;display:flex;justify-content:center;gap:10px;padding:12px 10px 18px}.tabs button{font-size:13px;flex:1;max-width:160px}
+.page{display:none}.page.active{display:block}.foot{text-align:right;font-size:11px;color:#828b9b;margin-top:24px}
+</style></head><body><main>
+<div class="top"><div class="brand">PRIVA <span style="color:#a6bfe9">AI</span></div><span class="pill">● Local-first</span></div>
+<section id="home" class="page active"><div class="hero"><div class="orb" role="img" aria-label="Animated Priva avatar"></div><h1>Hello, I'm Priva</h1><p>Your personal smart home assistant</p></div>
+<div class="card"><div class="row"><h2>Smart Home</h2><span class="muted">Not connected</span></div><p>Room and relay controls will become available after connecting a compatible ESP32 hub.</p><button disabled>Relay ON</button> <button disabled>Relay OFF</button></div>
+<div class="card"><h2>Voice Assistant</h2><p>Voice recognition and Hindi, Gujarati and English conversations are planned for the next integration stage.</p><button disabled>Talk to Priva</button></div></section>
+<section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>ESP32 Hub</h2><p>No hub is paired yet. Relay switching is intentionally disabled until the connection protocol is configured and verified.</p></div></section>
+<section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Store your local ESP32 hub address for the upcoming offline control integration.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>AI & Avatar</h2><p>Animated starter avatar is active. Provider API management and microphone permissions are not enabled in this build. Do not enter API keys here.</p></div></section>
+<div class="foot">Designed by Arpan Bariya</div></main>
+<nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
+<script>
+function tab(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
+function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x}
+document.getElementById('hub').value=localStorage.getItem('priva_hub_ip')||'';
+</script></body></html>
+        """.trimIndent()
     }
 }
