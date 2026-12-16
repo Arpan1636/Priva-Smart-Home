@@ -49,16 +49,59 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) { if (status == TextToSpeech.SUCCESS) speech?.language = Locale.forLanguageTag("hi-IN") }
     inner class VoiceBridge {
         @JavascriptInterface fun listen(lang: String) { runOnUiThread { startListening(lang) } }
-        @JavascriptInterface fun relay(host: String, enabled: Boolean): String {
-            val parts = host.split(".")
-            if (parts.size != 4 || parts.any { part -> part.toIntOrNull()?.let { n -> n in 0..255 } != true }) return "Invalid hub IP"
+        private fun validIP(host: String): Boolean {
+            val octets = host.split(".")
+            return octets.size == 4 && octets.all { part ->
+                part.matches(Regex("[0-9]{1,3}")) &&
+                    (part.toIntOrNull()?.let { value -> value in 0..255 } == true)
+            }
+        }
+        @JavascriptInterface fun relay(host: String, node: Int, enabled: Boolean): String {
+            if (!validIP(host)) return "Invalid hub IP"
+            if (node !in 1..8) return "Invalid node"
             return try {
-                val c = URL("http://" + host + "/api/relay?id=1&state=" + (if (enabled) "1" else "0")).openConnection() as HttpURLConnection
-                c.connectTimeout = 2500; c.readTimeout = 2500
-                val code = c.responseCode
-                val answer = if (code == 200) "Command sent; relay not yet confirmed" else "Hub HTTP " + code
-                c.disconnect(); answer
-            } catch (e: Exception) { "Hub unreachable" }
+                val url = URL("http://" + host + "/api/relay?node=" + node +
+                    "&id=1&state=" + (if (enabled) "1" else "0"))
+                val connection = url.openConnection() as HttpURLConnection
+                connection.connectTimeout = 2000
+                connection.readTimeout = 4000
+                try {
+                    val code = connection.responseCode
+                    val body = (if (code in 200..299) connection.inputStream
+                        else connection.errorStream)?.bufferedReader()?.use { it.readText() } ?: "{}"
+                    val result = org.json.JSONObject(body)
+                    when {
+                        code == 200 && result.optBoolean("confirmed", false) ->
+                            "Node " + node + ": " + (if (enabled) "ON" else "OFF") + " ACK confirmed"
+                        else -> "Node " + node + ": " +
+                            result.optString("error", "No acknowledgement from relay")
+                    }
+                } finally { connection.disconnect() }
+            } catch (_: Exception) { "Cannot reach PRIVA-HUB" }
+        }
+        @JavascriptInterface fun nodeStatus(host: String): String {
+            if (!validIP(host)) return "Invalid hub IP"
+            return try {
+                val connection = URL("http://" + host + "/api/status").openConnection() as HttpURLConnection
+                connection.connectTimeout = 2000
+                connection.readTimeout = 2500
+                try {
+                    if (connection.responseCode != 200) return "Hub HTTP " + connection.responseCode
+                    val json = org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                    val nodes = json.getJSONArray("nodes")
+                    val online = mutableListOf<String>()
+                    for (i in 0 until nodes.length()) {
+                        val entry = nodes.getJSONObject(i)
+                        if (entry.optBoolean("online")) {
+                            val state = entry.optInt("state", -1)
+                            online.add("#" + entry.optInt("id") + " " +
+                                (if (state == 1) "ON" else if (state == 0) "OFF" else "UNKNOWN"))
+                        }
+                    }
+                    if (online.isEmpty()) "Hub connected; no recently acknowledged nodes"
+                    else "Hub connected: " + online.joinToString(", ")
+                } finally { connection.disconnect() }
+            } catch (_: Exception) { "Hub unreachable" }
         }
         @JavascriptInterface fun speak(message: String, lang: String) {
             runOnUiThread {
@@ -110,9 +153,9 @@ button,input{font:inherit}button{border:1px solid #555;background:#242424;color:
 </style></head><body><main>
 <div class="top"><div class="brand">PRIVA <span style="color:#d0d0d0">SMART HOME</span></div><span class="pill">● Local-first</span></div>
 <section id="home" class="page active"><div class="hero"><div class="avatar" role="img" aria-label="Priva avatar with glasses and thoughtful pose"><img id="priva-avatar" src="__HOME_AVATAR__" alt="Priva original smart home avatar" style="width:100%;height:100%;object-fit:contain;filter:drop-shadow(0 16px 20px #5555)"></div><h1>Priva Smart Home</h1><p>Local-first home control dashboard</p><div class="voicewave">▂▅▃▆▂▇▃▅▂</div><p id="voice-state">Ready to speak</p></div>
-<div class="card"><div class="row"><h2>Smart Home</h2><span class="muted">Not connected</span></div><p>Connect to PRIVA-HUB Wi-Fi and set hub IP to 192.168.4.1 in Settings. Relay 1 commands work locally without an AI API.</p><button onclick="sendRelay(true)">Relay ON</button> <button onclick="sendRelay(false)">Relay OFF</button><p id="relay-message" class="muted" aria-live="polite"></p></div>
+<div class="card"><div class="row"><h2>Smart Home</h2><span class="muted">Not connected</span></div><p>Connect to PRIVA-HUB Wi-Fi and set hub IP to 192.168.4.1 in Settings. Relay 1 commands are local and do not need an AI API. ACK confirms the C3 GPIO command, not actual mains power.</p><label for="relay-node">Node</label><select id="relay-node" style="background:#242424;color:white;padding:10px;border-radius:12px"><option value="1">Node 1</option><option value="2">Node 2</option><option value="3">Node 3</option><option value="4">Node 4</option><option value="5">Node 5</option><option value="6">Node 6</option><option value="7">Node 7</option><option value="8">Node 8</option></select> <button onclick="sendRelay(true)">Relay ON</button> <button onclick="sendRelay(false)">Relay OFF</button> <button onclick="refreshNodes()">Check nodes</button><p id="node-status" class="muted"></p><p id="relay-message" class="muted" aria-live="polite"></p></div>
 <div class="card"><h2>Local Commands</h2><div id="chatlog" style="max-height:230px;overflow:auto;white-space:pre-wrap;color:#ddd;padding:8px">Type relay on or relay off to control the local hub.</div><input id="chatinput" maxlength="500" placeholder="Type relay on or relay off"><button onclick="chatSend()">Send</button></div><div class="card"><h2>Voice Relay Control</h2><p>Try Priva's offline-capable Android text-to-speech preview. Available voices depend on your phone; Microphone speech recognition supports simple relay commands. No AI API is required.</p><label for="voice-lang">Language</label><select id="voice-lang" style="background:#242424;color:white;padding:12px;border-radius:12px"><option value="hi-IN">Hindi</option><option value="gu-IN">Gujarati</option><option value="en-IN">English</option></select> <button class="primary" onclick="speakPriva()">Hear Priva</button> <button onclick="listenPriva()">🎙 Listen</button><p id="heard" class="muted"></p></div></section>
-<section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Offline rooms</h2><p>Save room names locally. Relay switching remains disabled until an ESP32 hub is connected.</p><input id="roomname" maxlength="32" placeholder="Room name"><button onclick="addRoom()">Add room</button><p id="roommsg" class="muted"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Local hub control uses ESP32-S3 HTTP and ESP-NOW relay nodes. Commands are not delivery-confirmed. Do not use for safety-critical loads.</p></div></section>
+<section id="rooms" class="page"><h1>Rooms & Devices</h1><div class="card"><h2>Offline rooms</h2><p>Save room names locally. Relay switching remains disabled until an ESP32 hub is connected.</p><input id="roomname" maxlength="32" placeholder="Room name"><button onclick="addRoom()">Add room</button><p id="roommsg" class="muted"></p><div id="roomlist"></div></div><div class="card"><h2>ESP32 Hub</h2><p>Local hub control uses ESP32-S3 HTTP and ESP-NOW relay nodes. Commands report acknowledgement from the target relay node when received. Do not use for safety-critical loads.</p></div></section>
 <section id="settings" class="page"><h1>Settings</h1><div class="card"><h2>Hub connection</h2><p>Set your local ESP32-S3 hub address. Default is 192.168.4.1 on PRIVA-HUB Wi-Fi.</p><label for="hub">Hub IP address</label><input id="hub" inputmode="decimal" placeholder="192.168.4.1"><button class="primary" onclick="saveHub()">Save address</button><p id="saved" class="muted" aria-live="polite"></p></div><div class="card"><h2>Avatars</h2><p>Home: thumbs-up, Listening: victory sign, Thinking: finger to cheek. No AI API key needed for relay control.</p></div></section>
 <div class="foot">Designed by Arpan Bariya</div></main>
 <nav class="tabs"><button onclick="tab('home')">Home</button><button onclick="tab('rooms')">Rooms</button><button onclick="tab('settings')">Settings</button></nav>
@@ -123,7 +166,8 @@ function setPose(state){document.getElementById('priva-avatar').src=poses[state]
 function voiceEvent(state){setPose(state==='Listening'?'listening':state==='Thinking'?'thinking':'home');document.getElementById('voice-state').textContent=state;document.body.classList.toggle('speaking',state==='Listening')}
 function listenPriva(){voiceEvent('Starting microphone...');if(window.PrivaVoice)PrivaVoice.listen(document.getElementById('voice-lang').value)}
 function heardText(t){document.getElementById('heard').textContent='You said: '+t;voiceEvent('Thinking');const x=t.toLowerCase();if(/(बंद|ऑफ|off)/.test(x))sendRelay(false);else if(/(चालू|ऑन|on)/.test(x))sendRelay(true)}
-function sendRelay(on){setPose('thinking');const host=localStorage.getItem('priva_hub_ip');const msg=document.getElementById('relay-message');if(!host){msg.textContent='Set hub IP in Settings first';return}msg.textContent='Sending...';setTimeout(()=>{msg.textContent=PrivaVoice.relay(host,on);setPose('home')},30)}
+function sendRelay(on){setPose('thinking');const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';const node=Number(document.getElementById('relay-node').value);const msg=document.getElementById('relay-message');msg.textContent='Contacting Node '+node+'...';setTimeout(()=>{msg.textContent=PrivaVoice.relay(host,node,on);setPose('home')},30)}
+function refreshNodes(){const host=localStorage.getItem('priva_hub_ip')||'192.168.4.1';const msg=document.getElementById('node-status');msg.textContent='Checking hub...';setTimeout(()=>{msg.textContent=PrivaVoice.nodeStatus(host)},30)}
 function speakPriva(){const lang=document.getElementById('voice-lang').value;const lines={'hi-IN':'नमस्ते, मैं प्रिवा हूँ। मैं आपकी मदद के लिए यहाँ हूँ।','gu-IN':'નમસ્તે, હું પ્રિવા છું. હું તમારી મદદ માટે અહીં છું.','en-IN':'Hello, I am Priva. I am here to help you.'};setPose('home');document.getElementById('voice-state').textContent='Speaking preview';document.body.classList.add('speaking');document.body.style.background='radial-gradient(circle at 50% 28%,#292929,#070707 65%)';if(window.PrivaVoice){PrivaVoice.speak(lines[lang],lang)}else{document.getElementById('voice-state').textContent='Voice unavailable'}setTimeout(()=>{document.body.classList.remove('speaking');document.getElementById('voice-state').textContent='Ready to speak'},4500)}
 function tab(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));window.scrollTo(0,0)}
 function saveHub(){const x=document.getElementById('hub').value.trim();const parts=x.split('.');if(parts.length!==4||parts.some(p=>!/^[0-9]{1,3}$/.test(p)||Number(p)>255)){document.getElementById('saved').textContent='Enter a valid IPv4 address';return}localStorage.setItem('priva_hub_ip',x);document.getElementById('saved').textContent='Saved on this phone: '+x}
