@@ -10,7 +10,7 @@ WebServer server(80);
 
 // Same packet format on ESP32-S3 hub and ESP32-C3 nodes.
 struct __attribute__((packed)) Packet {
-  uint8_t kind;   // 1=command, 2=ack
+  uint8_t kind;   // 1=command, 2=ack, 3=heartbeat
   uint8_t node;   // 1..8
   uint8_t relay;  // currently relay #1 per node
   uint8_t state;  // 0=off, 1=on
@@ -19,14 +19,18 @@ struct __attribute__((packed)) Packet {
 volatile uint32_t lastAckSeq = 0;
 volatile uint8_t lastAckNode = 0, lastAckState = 0;
 uint32_t nextSequence = 1;
-unsigned long seenAt[MAX_NODES + 1] = {};
-int knownState[MAX_NODES + 1];
+volatile unsigned long seenAt[MAX_NODES + 1] = {};
+volatile int knownState[MAX_NODES + 1];
 
 void onPacket(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   if (len != (int)sizeof(Packet) || !info) return;
   Packet msg;
   memcpy(&msg, data, sizeof(msg));
-  if (msg.kind != 2 || msg.node < 1 || msg.node > MAX_NODES || msg.relay != 1) return;
+  if ((msg.kind != 2 && msg.kind != 3) || msg.node < 1 || msg.node > MAX_NODES || msg.relay != 1 || msg.state > 1) return;
+  // Track heartbeat or acknowledgement even if no button has been pressed.
+  seenAt[msg.node] = millis();
+  knownState[msg.node] = msg.state;
+  if (msg.kind != 2) return;
   // Callback runs on the Wi-Fi task: keep it short.
   lastAckNode = msg.node;
   lastAckState = msg.state;
@@ -37,7 +41,7 @@ void status() {
   String out = "{\"hub\":true,\"nodes\":[";
   for (int n=1; n<=MAX_NODES; n++) {
     if (n>1) out += ",";
-    bool online = seenAt[n] != 0 && millis() - seenAt[n] < 30000UL;
+    bool online = seenAt[n] != 0 && millis() - seenAt[n] < 20000UL;
     out += "{\"id\":" + String(n) + ",\"online\":" + String(online ? "true" : "false");
     out += ",\"state\":" + String(knownState[n]) + "}";
   }
