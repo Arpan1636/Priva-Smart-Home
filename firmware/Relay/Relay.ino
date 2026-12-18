@@ -1,5 +1,12 @@
 #include <WiFi.h>
 #include <Preferences.h>
+#include <HTTPClient.h>
+#include <ESPmDNS.h>
+String token, hub, nodeId;
+bool registered=false;
+unsigned long lastReport=0;
+String readLine(){while(!Serial.available())delay(20);String v=Serial.readStringUntil('\n');v.trim();return v;}
+
 Preferences prefs;
 int pin=-1;
 bool activeLow=true;
@@ -30,6 +37,34 @@ void setup(){
  digitalWrite(pin,activeLow?HIGH:LOW);
  pinMode(pin,OUTPUT);
  digitalWrite(pin,activeLow?HIGH:LOW);
+ token=prefs.getString("token"); hub=prefs.getString("hub");
+ if(token.length()<16){Serial.println("Enter hub token (at least 16 characters):");token=readLine();if(token.length()<16){ESP.restart();}prefs.putString("token",token);}
+ if(!hub.length()){Serial.println("Enter hub IP or auto:");hub=readLine();if(!hub.length())hub="auto";prefs.putString("hub",hub);}
+ nodeId=String("relay-")+String((uint32_t)(ESP.getEfuseMac()>>32),HEX)+String((uint32_t)ESP.getEfuseMac(),HEX);
  WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(ssid.c_str(),pass.c_str());
 }
-void loop(){delay(100);}
+void loop(){
+ if(pin<0 || !GPIO_IS_VALID_OUTPUT_GPIO(pin)){delay(100);return;}
+ if(WiFi.status()!=WL_CONNECTED){registered=false;delay(100);return;}
+ if(lastReport && millis()-lastReport<10000UL){delay(50);return;}
+ lastReport=millis();
+ String address=hub;
+ if(hub=="auto"){
+ static bool mdns=false;
+ if(!mdns)mdns=MDNS.begin(nodeId.c_str());
+ if(!mdns)return;
+ IPAddress ip=MDNS.queryHost("priva-hub");
+ if(ip==IPAddress(0,0,0,0)){registered=false;return;}
+ address=ip.toString();
+ }
+ WiFiClient client;HTTPClient http;
+ String url="http://"+address+"/api/v1/nodes/"+(registered?"heartbeat":"register");
+ if(!http.begin(client,url)){registered=false;return;}
+ http.setTimeout(2000);
+ http.addHeader("Authorization","Bearer "+token);
+ http.addHeader("Content-Type","application/x-www-form-urlencoded");
+ bool state=digitalRead(pin)==(activeLow?LOW:HIGH);
+ int code=http.POST("id="+nodeId+"&state="+(state?"1":"0"));
+ http.end();
+ registered=code==200;
+}
