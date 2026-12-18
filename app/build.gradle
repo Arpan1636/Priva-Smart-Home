@@ -1,4 +1,4 @@
 plugins { id 'com.android.application' }
 android { namespace 'com.priva.home'; compileSdk 35
- defaultConfig { applicationId 'com.priva.home'; minSdk 30; targetSdk 35; versionCode 3; versionName '1.2' }
+ defaultConfig { applicationId 'com.priva.home'; minSdk 30; targetSdk 35; versionCode 4; versionName "1.3" }
 }
