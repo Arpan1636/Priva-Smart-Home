@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +26,11 @@ jobs:
           name: PRIVA-HOME-V1.0-Trial
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish trial APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk PRIVA-HOME-V1.0-Trial.apk
+          gh release view v1.0-trial --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create v1.0-trial --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PRIVA HOME V1.0 Trial" --notes "UI testing build; no real ESP32 control." --prerelease
+          gh release upload v1.0-trial PRIVA-HOME-V1.0-Trial.apk --repo "$GITHUB_REPOSITORY" --clobber
