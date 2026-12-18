@@ -12,8 +12,31 @@ public class MainActivity extends Activity {
  web.setBackgroundColor(0xff101012);
  web.getSettings().setJavaScriptEnabled(true);
  web.getSettings().setDomStorageEnabled(true);
- web.setWebViewClient(new WebViewClient());
+ web.setWebViewClient(new WebViewClient(){
+ @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request){return true;}
+ });
+ web.addJavascriptInterface(new HubBridge(), "PrivaHub");
  setContentView(web);
  web.loadUrl("file:///android_asset/index.html");
+ }
+ public class HubBridge {
+ @android.webkit.JavascriptInterface public String request(String host,String token,String id,String state){
+ java.net.HttpURLConnection c=null;
+ try {
+ if(!host.matches("(?i)(priva-hub\\.local|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})"))throw new Exception("Invalid hub address");
+ if(!host.equalsIgnoreCase("priva-hub.local") && !java.net.InetAddress.getByName(host).isSiteLocalAddress())throw new Exception("Use a private LAN IP");
+ boolean control=!id.isEmpty();
+ c=(java.net.HttpURLConnection)new java.net.URL("http://"+host+(control?"/api/v1/control":"/api/v1/devices")).openConnection();
+ c.setInstanceFollowRedirects(false);c.setConnectTimeout(2500);c.setReadTimeout(2500);
+ c.setRequestProperty("Authorization","Bearer "+token);
+ if(control){if(!id.matches("[A-Za-z0-9-]{1,32}")||!state.matches("[01]"))throw new Exception("Invalid command");
+ c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+ try(java.io.OutputStream o=c.getOutputStream()){o.write(("id="+id+"&state="+state).getBytes("UTF-8"));}}
+ int code=c.getResponseCode();if(code!=(control?202:200))throw new Exception("Hub HTTP "+code);
+ if(control)return "{\"accepted\":true}";
+ try(java.io.InputStream in=c.getInputStream();java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){byte[] b=new byte[2048];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>65536)throw new Exception("Response too large");}return out.toString("UTF-8");}
+ }catch(Exception e){return new org.json.JSONObject(java.util.Collections.singletonMap("error",String.valueOf(e.getMessage()))).toString();}
+ finally{if(c!=null)c.disconnect();}
+ }
  }
 }
