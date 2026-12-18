@@ -20,6 +20,23 @@ public class MainActivity extends Activity {
  web.loadUrl("file:///android_asset/index.html");
  }
  public class HubBridge {
+ @android.webkit.JavascriptInterface public String wifi(String host,String token,String ssid,String pass){
+ java.net.HttpURLConnection c=null;
+ try{
+ if(!host.matches("(?i)(priva-hub\\.local|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})"))throw new Exception("Invalid hub address");
+ if(!java.net.InetAddress.getByName(host).isSiteLocalAddress())throw new Exception("Use a private LAN IP");
+ c=(java.net.HttpURLConnection)new java.net.URL("http://"+host+"/api/v1/wifi").openConnection();
+ c.setInstanceFollowRedirects(false);c.setConnectTimeout(2500);c.setReadTimeout(2500);
+ c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Authorization","Bearer "+token);
+ c.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
+ String body="ssid="+java.net.URLEncoder.encode(ssid,"UTF-8")+"&pass="+java.net.URLEncoder.encode(pass,"UTF-8");
+ try(java.io.OutputStream o=c.getOutputStream()){o.write(body.getBytes("UTF-8"));}
+ if(c.getResponseCode()!=202)throw new Exception("Hub rejected Wi-Fi settings");
+ return "{\"accepted\":true}";
+ }catch(Exception e){return new org.json.JSONObject(java.util.Collections.singletonMap("error",String.valueOf(e.getMessage()))).toString();}
+ finally{if(c!=null)c.disconnect();}
+ }
+
  @android.webkit.JavascriptInterface public String request(String host,String token,String id,String state){
  java.net.HttpURLConnection c=null;
  try {
