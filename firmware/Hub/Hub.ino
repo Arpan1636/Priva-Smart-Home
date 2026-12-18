@@ -5,7 +5,7 @@
 Preferences prefs;
 WebServer server(80);
 String token;
-struct Node { String id; unsigned long seen; bool state; };
+struct Node { String id; unsigned long seen; bool state; bool pending; bool desired; unsigned long queued; };
 Node nodes[32];
 int count=0;
 int findNode(const String &id){ for(int i=0;i<count;i++) if(nodes[i].id==id) return i; return -1; }
@@ -17,7 +17,10 @@ void reportNode(bool registration){
  for(unsigned i=0;i<id.length();i++) if(!isAlphaNumeric(id[i]) && id[i]!='-'){server.send(400);return;}
  int n=findNode(id);
  if(n<0){if(!registration){server.send(404);return;} if(count>=32){server.send(503);return;} n=count++;nodes[n].id=id;}
- nodes[n].seen=millis();nodes[n].state=state=="1";server.send(200,"application/json","{\"ok\":true}");
+ if(registration || millis()-nodes[n].seen>=30000UL) nodes[n].pending=false;
+ nodes[n].seen=millis();nodes[n].state=state=="1";
+ if(nodes[n].pending && (millis()-nodes[n].queued>=10000UL || nodes[n].state==nodes[n].desired)) nodes[n].pending=false;
+ server.send(200,"text/plain",nodes[n].pending?(nodes[n].desired?"ON":"OFF"):"NONE");
 }
 
 void setup(){
@@ -49,8 +52,17 @@ void setup(){
  server.on("/api/v1/devices",HTTP_GET,[](){
  if(!authorized()) return;
  String out="[";
- for(int i=0;i<count;i++){if(i)out+=",";out+="{\"id\":\""+nodes[i].id+"\",\"online\":";out+=(millis()-nodes[i].seen<30000UL?"true":"false");out+=",\"state\":";out+=(nodes[i].state?"true":"false");out+="}";}
+ for(int i=0;i<count;i++){if(i)out+=",";out+="{\"id\":\""+nodes[i].id+"\",\"online\":";out+=(millis()-nodes[i].seen<30000UL?"true":"false");out+=",\"state\":";out+=(nodes[i].state?"true":"false");out+=",\"pending\":";out+=(nodes[i].pending && millis()-nodes[i].queued<10000UL?"true":"false");out+="}";}
  out+="]";server.send(200,"application/json",out);
+ });
+ server.on("/api/v1/control",HTTP_POST,[](){
+ if(!authorized())return;
+ int i=findNode(server.arg("id"));String state=server.arg("state");
+ if(state!="0" && state!="1"){server.send(400);return;}
+ if(i<0){server.send(404);return;}
+ if(millis()-nodes[i].seen>=30000UL){server.send(409,"text/plain","offline");return;}
+ nodes[i].desired=state=="1";nodes[i].queued=millis();nodes[i].pending=nodes[i].state!=nodes[i].desired;
+ server.send(202,"text/plain","accepted; check reported state");
  });
  server.begin();
 }
