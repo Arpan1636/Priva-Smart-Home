@@ -21,4 +21,4 @@ function applyAccent(){const dash=$('dash');dash.style.setProperty('--accent',pa
 const baseRender=render;render=function(){baseRender();applyAccent()};
 let pageMotion;function switchTab(next){if(next===tab)return;const direction=next>tab?1:-1;tab=next;$('dash').scrollTop=0;if(pageMotion)pageMotion.cancel();render();if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&$('page').animate){pageMotion=$('page').animate([{opacity:.35,transform:'translateX('+(direction*12)+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:400,easing:'cubic-bezier(.22,.8,.25,1)'})}}
 applyAccent();
-</script><style>#page:has(.settings-credit){min-height:calc(100dvh - 164px);display:flex;flex-direction:column}.settings-credit{margin-top:auto;padding:28px 0 12px;text-align:center;font-size:11px;opacity:.55}</style></body></html>
+</script><style>#page:has(.settings-credit){min-height:calc(100dvh - 164px);display:flex;flex-direction:column}.settings-credit{margin-top:auto;padding:28px 0 12px;text-align:left;font-size:11px;opacity:.55}</style></body></html>
