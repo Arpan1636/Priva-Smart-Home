@@ -1,11 +1,13 @@
 #include <WiFi.h>
+#include <esp_now.h>
+#include <esp_arduino_version.h>
 #include <WebServer.h>
 #include <ESPmDNS.h>
 #include <Preferences.h>
 Preferences prefs;
 WebServer server(80);
 String token;
-struct Node { String id; unsigned long seen; bool state; bool pending; bool desired; unsigned long queued; };
+struct Node { String id; unsigned long seen; bool state; bool pending; bool desired; unsigned long queued; uint8_t mac[6]; };
 Node nodes[32];
 int count=0;
 int findNode(const String &id){ for(int i=0;i<count;i++) if(nodes[i].id==id) return i; return -1; }
@@ -23,6 +25,35 @@ void reportNode(bool registration){
  server.send(200,"text/plain",nodes[n].pending?(nodes[n].desired?"ON":"OFF"):"NONE");
 }
 
+struct Packet { uint32_t magic; uint8_t type,state; uint32_t seq; };
+const uint32_t MAGIC=0x50524956;
+struct Event { Packet p; uint8_t mac[6]; };
+QueueHandle_t events;
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+void rx(const esp_now_recv_info_t *info,const uint8_t *data,int len){
+ const uint8_t *mac=info->src_addr;
+#else
+void rx(const uint8_t *mac,const uint8_t *data,int len){
+#endif
+ if(len!=sizeof(Packet))return;
+ Event e;memcpy(&e.p,data,len);memcpy(e.mac,mac,6);
+ if(e.p.magic==MAGIC && e.p.type==1 && e.p.state<=1)xQueueSend(events,&e,0);
+}
+void processRadio(){
+ Event e;
+ while(xQueueReceive(events,&e,0)==pdTRUE){
+ char id[24];snprintf(id,sizeof(id),"relay-%02x%02x%02x%02x%02x%02x",e.mac[0],e.mac[1],e.mac[2],e.mac[3],e.mac[4],e.mac[5]);
+ int n=findNode(id);
+ if(n<0){if(count>=32)continue;n=count++;nodes[n].id=id;memcpy(nodes[n].mac,e.mac,6);}
+ if(!esp_now_is_peer_exist(e.mac)){esp_now_peer_info_t peer={};memcpy(peer.peer_addr,e.mac,6);peer.channel=0;peer.encrypt=false;if(esp_now_add_peer(&peer)!=ESP_OK)continue;}
+ if(millis()-nodes[n].seen>=30000UL)nodes[n].pending=false;
+ nodes[n].seen=millis();nodes[n].state=e.p.state;
+ if(nodes[n].pending && (millis()-nodes[n].queued>=10000UL || nodes[n].state==nodes[n].desired))nodes[n].pending=false;
+ Packet reply={MAGIC,2,0,e.p.seq};esp_now_send(e.mac,(uint8_t*)&reply,sizeof(reply));
+ if(nodes[n].pending){reply.type=3;reply.state=nodes[n].desired;esp_now_send(e.mac,(uint8_t*)&reply,sizeof(reply));}
+ }
+}
+unsigned long restartAt=0;
 void setup(){
  Serial.begin(115200);
  prefs.begin("priva",false);
@@ -40,15 +71,16 @@ void setup(){
  prefs.putString("ssid",ssid); prefs.putString("pass",pass); prefs.putString("token",token);
  }
  WiFi.mode(WIFI_STA); WiFi.setAutoReconnect(true); WiFi.begin(ssid.c_str(),pass.c_str());
- while(WiFi.status()!=WL_CONNECTED){delay(500);}
+ unsigned long start=millis();while(WiFi.status()!=WL_CONNECTED && millis()-start<20000){delay(500);}
+ if(WiFi.status()!=WL_CONNECTED){WiFi.mode(WIFI_AP_STA);WiFi.softAP("PRIVA-Recovery",token.substring(0,16).c_str());Serial.println(WiFi.softAPIP());}
  Serial.println(WiFi.localIP());
  MDNS.begin("priva-hub"); MDNS.addService("http","tcp",80);
  server.on("/api/v1/info",HTTP_GET,[](){
  server.send(200,"application/json","{\"name\":\"PRIVA HOME\",\"protocol\":1,\"stage\":\"hub-bootstrap\"}");
  });
  const char* headers[]={"Authorization"}; server.collectHeaders(headers,1);
- server.on("/api/v1/nodes/register",HTTP_POST,[](){reportNode(true);});
- server.on("/api/v1/nodes/heartbeat",HTTP_POST,[](){reportNode(false);});
+ 
+ 
  server.on("/api/v1/devices",HTTP_GET,[](){
  if(!authorized()) return;
  String out="[";
@@ -64,6 +96,15 @@ void setup(){
  nodes[i].desired=state=="1";nodes[i].queued=millis();nodes[i].pending=nodes[i].state!=nodes[i].desired;
  server.send(202,"text/plain","accepted; check reported state");
  });
+ server.on("/api/v1/wifi",HTTP_POST,[](){
+ if(!authorized())return;
+ String ssid=server.arg("ssid"),pass=server.arg("pass");
+ if(!ssid.length()||ssid.length()>32||pass.length()>63||(pass.length()>0&&pass.length()<8)){server.send(400);return;}
+ prefs.putString("ssid",ssid);prefs.putString("pass",pass);
+ server.send(202,"application/json","{\"accepted\":true}");restartAt=millis()+1500;
+ });
+ events=xQueueCreate(32,sizeof(Event));
+ if(events && esp_now_init()==ESP_OK)esp_now_register_recv_cb(rx);
  server.begin();
 }
-void loop(){server.handleClient();delay(2);}
+void loop(){server.handleClient();if(events)processRadio();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
