@@ -46,7 +46,7 @@ void setup(){
 void loop(){
  if(pin<0 || !GPIO_IS_VALID_OUTPUT_GPIO(pin)){delay(100);return;}
  if(WiFi.status()!=WL_CONNECTED){registered=false;delay(100);return;}
- if(lastReport && millis()-lastReport<10000UL){delay(50);return;}
+ if(lastReport && millis()-lastReport<1000UL){delay(50);return;}
  lastReport=millis();
  String address=hub;
  if(hub=="auto"){
@@ -65,6 +65,12 @@ void loop(){
  http.addHeader("Content-Type","application/x-www-form-urlencoded");
  bool state=digitalRead(pin)==(activeLow?LOW:HIGH);
  int code=http.POST("id="+nodeId+"&state="+(state?"1":"0"));
+ String command=code==200?http.getString():String("");
  http.end();
  registered=code==200;
+ if(registered && (command=="ON" || command=="OFF")){
+ bool desired=command=="ON";
+ digitalWrite(pin,(desired!=activeLow)?HIGH:LOW);
+ lastReport=0;
+ }
 }
