@@ -8,7 +8,9 @@ Preferences prefs;
 WebServer server(80);
 String token;
 struct Node { String id; unsigned long seen; bool state; bool pending; bool desired; unsigned long queued; uint8_t mac[6]; bool dynamic; uint8_t board; };
-Node nodes[32];
+Node nodes[96];
+struct DynamicPin {String node; uint8_t gpio; bool enabled; bool state; unsigned long seen;};
+DynamicPin reports[96]; int reportCount=0;
 int count=0;
 int findNode(const String &id){ for(int i=0;i<count;i++) if(nodes[i].id==id) return i; return -1; }
 bool authorized(){ if(server.header("Authorization")==("Bearer "+token)) return true; server.send(401,"application/json","{\"error\":\"unauthorized\"}"); return false; }
@@ -18,7 +20,7 @@ void reportNode(bool registration){
  if(!id.length() || id.length()>32 || (state!="0" && state!="1")){server.send(400);return;}
  for(unsigned i=0;i<id.length();i++) if(!isAlphaNumeric(id[i]) && id[i]!='-'){server.send(400);return;}
  int n=findNode(id);
- if(n<0){if(!registration){server.send(404);return;} if(count>=32){server.send(503);return;} n=count++;nodes[n].id=id;}
+ if(n<0){if(!registration){server.send(404);return;} if(count>=96){server.send(503);return;} n=count++;nodes[n].id=id;}
  if(registration || millis()-nodes[n].seen>=30000UL) nodes[n].pending=false;
  nodes[n].seen=millis();nodes[n].state=state=="1";
  if(nodes[n].pending && (millis()-nodes[n].queued>=10000UL || nodes[n].state==nodes[n].desired)) nodes[n].pending=false;
@@ -38,15 +40,27 @@ void rx(const uint8_t *mac,const uint8_t *data,int len){
 #endif
  if(len!=sizeof(Packet))return;
  Event e;memcpy(&e.p,data,len);memcpy(e.mac,mac,6);
- if(e.p.magic==MAGIC && (e.p.type==1 || (e.p.type==4 && e.p.output<5) || (e.p.type==6 && (e.p.reserved==1 || e.p.reserved==2))) && e.p.state<=1)xQueueSend(events,&e,0);
+ if(e.p.magic==MAGIC && (e.p.type==1 || (e.p.type==4 && e.p.output<5) || (e.p.type==6 && (e.p.reserved==1 || e.p.reserved==2)) || (e.p.type==8 && e.p.reserved<=1 && e.p.output<=33)) && e.p.state<=1)xQueueSend(events,&e,0);
 }
 void processRadio(){
  Event e;
  while(xQueueReceive(events,&e,0)==pdTRUE){
  char id[32];snprintf(id,sizeof(id),"relay-%02x%02x%02x%02x%02x%02x",e.mac[0],e.mac[1],e.mac[2],e.mac[3],e.mac[4],e.mac[5]);
  if(e.p.type==4 && e.p.output>0){size_t l=strlen(id);snprintf(id+l,sizeof(id)-l,"-%u",e.p.output+1);}
+ if(e.p.type==8){
+ int base=findNode(id);if(base<0 || !nodes[base].dynamic)continue;
+ int k=0;while(k<reportCount && (reports[k].node!=id || reports[k].gpio!=e.p.output))k++;
+ if(k==reportCount){if(reportCount>=96)continue;reportCount++;}
+ reports[k]={String(id),e.p.output,e.p.reserved==1,e.p.state==1,millis()};
+ String channel=String(id)+"-g"+String(e.p.output);
+ int c=findNode(channel);
+ if(c<0 && e.p.reserved){if(count>=96)continue;c=count++;nodes[c].id=channel;memcpy(nodes[c].mac,e.mac,6);}
+ if(c>=0){nodes[c].seen=e.p.reserved?millis():millis()-30000UL;nodes[c].state=e.p.state; if(!e.p.reserved || nodes[c].state==nodes[c].desired || millis()-nodes[c].queued>=10000UL)nodes[c].pending=false;
+ if(nodes[c].pending){Packet cmd={MAGIC,5,(uint8_t)nodes[c].desired,e.p.output,0,e.p.seq};esp_now_send(e.mac,(uint8_t*)&cmd,sizeof(cmd));}}
+ Packet ack={MAGIC,2,0,0,0,e.p.seq};esp_now_send(e.mac,(uint8_t*)&ack,sizeof(ack));continue;
+ }
  int n=findNode(id);
- if(n<0){if(count>=32)continue;n=count++;nodes[n].id=id;memcpy(nodes[n].mac,e.mac,6);}
+ if(n<0){if(count>=96)continue;n=count++;nodes[n].id=id;memcpy(nodes[n].mac,e.mac,6);}
  if(!esp_now_is_peer_exist(e.mac)){esp_now_peer_info_t peer={};memcpy(peer.peer_addr,e.mac,6);peer.channel=0;peer.encrypt=false;if(esp_now_add_peer(&peer)!=ESP_OK)continue;}
  if(millis()-nodes[n].seen>=30000UL)nodes[n].pending=false;
  if(e.p.type==6){nodes[n].dynamic=true;nodes[n].board=e.p.reserved;nodes[n].seen=millis();Packet ack={MAGIC,2,0,0,0,e.p.seq};esp_now_send(e.mac,(uint8_t*)&ack,sizeof(ack));continue;}
@@ -104,17 +118,21 @@ void setup(){
  if(esp_now_send(nodes[i].mac,(uint8_t*)&p,sizeof(p))!=ESP_OK){server.send(503);return;}
  server.send(202,"application/json","{\"accepted\":true,\"confirmed\":false}");
  });
+ server.on("/api/v2/relay/status",HTTP_GET,[](){
+ if(!authorized())return;
+ String out="[";for(int i=0;i<reportCount;i++){if(i)out+=",";out+="{\"id\":\""+reports[i].node+"\",\"gpio\":"+String(reports[i].gpio)+",\"enabled\":"+(reports[i].enabled?"true":"false")+",\"state\":"+(reports[i].state?"true":"false")+",\"online\":"+(millis()-reports[i].seen<10000UL?"true":"false")+"}";}out+="]";server.send(200,"application/json",out);
+ });
  server.on("/api/v1/devices",HTTP_GET,[](){
  if(!authorized()) return;
  String out="[";
- for(int i=0;i<count;i++){if(i)out+=",";out+="{\"id\":\""+nodes[i].id+"\",\"online\":";out+=(millis()-nodes[i].seen<30000UL?"true":"false");out+=",\"state\":";out+=(nodes[i].state?"true":"false");out+=",\"pending\":";out+=(nodes[i].pending && millis()-nodes[i].queued<10000UL?"true":"false");out+="}";}
+ bool first=true;for(int i=0;i<count;i++){if(nodes[i].dynamic)continue;bool disabled=false;for(int k=0;k<reportCount;k++)if(nodes[i].id==reports[k].node+"-g"+String(reports[k].gpio)&&!reports[k].enabled)disabled=true;if(disabled)continue;if(!first)out+=",";first=false;out+="{\"id\":\""+nodes[i].id+"\",\"online\":";out+=(millis()-nodes[i].seen<30000UL?"true":"false");out+=",\"state\":";out+=(nodes[i].state?"true":"false");out+=",\"pending\":";out+=(nodes[i].pending && millis()-nodes[i].queued<10000UL?"true":"false");out+="}";}
  out+="]";server.send(200,"application/json",out);
  });
  server.on("/api/v1/control",HTTP_POST,[](){
  if(!authorized())return;
  int i=findNode(server.arg("id"));String state=server.arg("state");
  if(state!="0" && state!="1"){server.send(400);return;}
- if(i<0){server.send(404);return;}
+ if(i<0 || nodes[i].dynamic){server.send(404);return;}
  if(millis()-nodes[i].seen>=30000UL){server.send(409,"text/plain","offline");return;}
  nodes[i].desired=state=="1";nodes[i].queued=millis();nodes[i].pending=nodes[i].state!=nodes[i].desired;
  server.send(202,"text/plain","accepted; check reported state");
