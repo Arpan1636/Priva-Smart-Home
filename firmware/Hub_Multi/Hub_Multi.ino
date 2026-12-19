@@ -1,4 +1,7 @@
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <PubSubClient.h>
+#include <time.h>
 #include <esp_now.h>
 #include <esp_arduino_version.h>
 #include <WebServer.h>
@@ -70,6 +73,57 @@ void processRadio(){
  if(nodes[n].pending){reply.type=e.p.type==4?5:3;reply.output=e.p.type==4?e.p.output:0;reply.state=nodes[n].desired;esp_now_send(e.mac,(uint8_t*)&reply,sizeof(reply));}
  }
 }
+
+static const char* cloudHost="bf86cbfc.ala.asia-southeast1.emqxsl.com";
+static const char cloudCA[]=R"PEM(-----BEGIN CERTIFICATE-----
+MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBh
+MQswCQYDVQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3
+d3cuZGlnaWNlcnQuY29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBH
+MjAeFw0xMzA4MDExMjAwMDBaFw0zODAxMTUxMjAwMDBaMGExCzAJBgNVBAYTAlVT
+MRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMxGTAXBgNVBAsTEHd3dy5kaWdpY2VydC5j
+b20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBSb290IEcyMIIBIjANBgkqhkiG
+9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzfNNNx7a8myaJCtSnX/RrohCgiN9RlUyfuI
+2/Ou8jqJkTx65qsGGmvPrC3oXgkkRLpimn7Wo6h+4FR1IAWsULecYxpsMNzaHxmx
+1x7e/dfgy5SDN67sH0NO3Xss0r0upS/kqbitOtSZpLYl6ZtrAGCSYP9PIUkY92eQ
+q2EGnI/yuum06ZIya7XzV+hdG82MHauVBJVJ8zUtluNJbd134/tJS7SsVQepj5Wz
+tCO7TG1F8PapspUwtP1MVYwnSlcUfIKdzXOS0xZKBgyMUNGPHgm+F6HmIcr9g+UQ
+vIOlCsRnKPZzFBQ9RnbDhxSJITRNrw9FDKZJobq7nMWxM4MphQIDAQABo0IwQDAP
+BgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUTiJUIBiV
+5uNu5g/6+rkS7QYXjzkwDQYJKoZIhvcNAQELBQADggEBAGBnKJRvDkhj6zHd6mcY
+1Yl9PMWLSn/pvtsrF9+wX3N3KjITOYFnQoQj8kVnNeyIv/iPsGEMNKSuIEyExtv4
+NeF22d+mQrvHRAiGfzZ0JFrabA0UWTW98kndth/Jsw1HKj2ZL7tcu7XUIOGZX1NG
+Fdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUTFy8bJZ91
+8rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe
+pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTfl
+MrY=
+-----END CERTIFICATE-----
+)PEM";
+WiFiClientSecure cloudTLS;
+PubSubClient mqtt(cloudTLS);
+String cloudBase, cloudPass;
+unsigned long cloudRetry=0, cloudReport=0;
+void cloudSetup(){
+ cloudPass=prefs.getString("mqttpass");
+ cloudBase="priva/"+WiFi.macAddress();cloudBase.replace(":","");
+ cloudTLS.setCACert(cloudCA);cloudTLS.setHandshakeTimeout(3);
+ mqtt.setServer(cloudHost,8883);mqtt.setSocketTimeout(3);mqtt.setBufferSize(512);
+ configTime(0,0,"pool.ntp.org","time.google.com");
+}
+void cloudTick(){
+ if(!cloudPass.length() || WiFi.status()!=WL_CONNECTED || time(nullptr)<1700000000) return;
+ if(!mqtt.connected()){
+  if(millis()-cloudRetry<15000UL)return;
+  cloudRetry=millis();
+  if(!mqtt.connect(cloudBase.c_str(),"priva_hub",cloudPass.c_str(),(cloudBase+"/availability").c_str(),1,true,"offline"))return;
+  mqtt.publish((cloudBase+"/availability").c_str(),"online",true);
+ }
+ mqtt.loop();
+ if(millis()-cloudReport>=15000UL){
+  cloudReport=millis();
+  mqtt.publish((cloudBase+"/availability").c_str(),"online",true);
+ }
+}
+
 unsigned long restartAt=0;
 void setup(){
  Serial.begin(115200);
@@ -146,6 +200,8 @@ void setup(){
  });
  events=xQueueCreate(32,sizeof(Event));
  if(events && esp_now_init()==ESP_OK)esp_now_register_recv_cb(rx);
+ cloudSetup();
+ server.on("/api/v2/cloud",HTTP_GET,[](){if(!authorized())return;server.send(200,"text/plain",cloudBase);});
  server.begin();
 }
-void loop(){server.handleClient();if(events)processRadio();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
+void loop(){server.handleClient();if(events)processRadio();cloudTick();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
