@@ -7,7 +7,7 @@
 Preferences prefs;
 WebServer server(80);
 String token;
-struct Node { String id; unsigned long seen; bool state; bool pending; bool desired; unsigned long queued; uint8_t mac[6]; };
+struct Node { String id; unsigned long seen; bool state; bool pending; bool desired; unsigned long queued; uint8_t mac[6]; bool dynamic; uint8_t board; };
 Node nodes[32];
 int count=0;
 int findNode(const String &id){ for(int i=0;i<count;i++) if(nodes[i].id==id) return i; return -1; }
@@ -27,6 +27,7 @@ void reportNode(bool registration){
 
 struct Packet { uint32_t magic; uint8_t type,state,output,reserved; uint32_t seq; };
 const uint32_t MAGIC=0x50524956;
+uint32_t configSeq=0;
 struct Event { Packet p; uint8_t mac[6]; };
 QueueHandle_t events;
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -37,7 +38,7 @@ void rx(const uint8_t *mac,const uint8_t *data,int len){
 #endif
  if(len!=sizeof(Packet))return;
  Event e;memcpy(&e.p,data,len);memcpy(e.mac,mac,6);
- if(e.p.magic==MAGIC && (e.p.type==1 || (e.p.type==4 && e.p.output<5)) && e.p.state<=1)xQueueSend(events,&e,0);
+ if(e.p.magic==MAGIC && (e.p.type==1 || (e.p.type==4 && e.p.output<5) || (e.p.type==6 && (e.p.reserved==1 || e.p.reserved==2))) && e.p.state<=1)xQueueSend(events,&e,0);
 }
 void processRadio(){
  Event e;
@@ -48,6 +49,7 @@ void processRadio(){
  if(n<0){if(count>=32)continue;n=count++;nodes[n].id=id;memcpy(nodes[n].mac,e.mac,6);}
  if(!esp_now_is_peer_exist(e.mac)){esp_now_peer_info_t peer={};memcpy(peer.peer_addr,e.mac,6);peer.channel=0;peer.encrypt=false;if(esp_now_add_peer(&peer)!=ESP_OK)continue;}
  if(millis()-nodes[n].seen>=30000UL)nodes[n].pending=false;
+ if(e.p.type==6){nodes[n].dynamic=true;nodes[n].board=e.p.reserved;nodes[n].seen=millis();Packet ack={MAGIC,2,0,0,0,e.p.seq};esp_now_send(e.mac,(uint8_t*)&ack,sizeof(ack));continue;}
  nodes[n].seen=millis();nodes[n].state=e.p.state;
  if(nodes[n].pending && (millis()-nodes[n].queued>=10000UL || nodes[n].state==nodes[n].desired))nodes[n].pending=false;
  Packet reply={MAGIC,2,0,0,0,e.p.seq};esp_now_send(e.mac,(uint8_t*)&reply,sizeof(reply));
@@ -82,6 +84,26 @@ void setup(){
  const char* headers[]={"Authorization"}; server.collectHeaders(headers,1);
  
  
+ // Dynamic relay configuration transport, protocol 2.
+ // A configuration is queued only for a discovered protocol-2 node.
+ server.on("/api/v2/relay/config",HTTP_POST,[](){
+ if(!authorized())return;
+ String id=server.arg("id"),pinText=server.arg("gpio"),enable=server.arg("enabled");
+ int i=findNode(id);
+ if(i<0){server.send(404,"application/json","{\"error\":\"unknown node\"}");return;}
+ if(!nodes[i].dynamic || millis()-nodes[i].seen>=30000UL){server.send(409,"application/json","{\"error\":\"dynamic node unavailable\"}");return;}
+ if(!pinText.length() || pinText.length()>2 || (enable!="0" && enable!="1")){server.send(400);return;}
+ for(unsigned j=0;j<pinText.length();j++)if(!isDigit(pinText[j])){server.send(400);return;}
+ int pin=pinText.toInt();
+ const uint8_t c3[]={3,4,5,6,7,10},dev[]={13,14,18,19,21,22,23,25,26,27,32,33};
+ const uint8_t *allowed=nodes[i].board==1?c3:dev;
+ size_t len=nodes[i].board==1?sizeof(c3):sizeof(dev);
+ bool valid=false;for(size_t j=0;j<len;j++)if(allowed[j]==pin)valid=true;
+ if(!valid){server.send(400,"application/json","{\"error\":\"GPIO not allowed\"}");return;}
+ Packet p={MAGIC,7,(uint8_t)(enable=="1"),(uint8_t)pin,0,++configSeq};
+ if(esp_now_send(nodes[i].mac,(uint8_t*)&p,sizeof(p))!=ESP_OK){server.send(503);return;}
+ server.send(202,"application/json","{\"accepted\":true,\"confirmed\":false}");
+ });
  server.on("/api/v1/devices",HTTP_GET,[](){
  if(!authorized()) return;
  String out="[";
