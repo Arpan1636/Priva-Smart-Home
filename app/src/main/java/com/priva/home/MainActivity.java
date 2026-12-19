@@ -27,6 +27,24 @@ public class MainActivity extends Activity {
  private void reply(String key,String value){runOnUiThread(()->{if(!isDestroyed())hubWeb.evaluateJavascript("window.hubReply("+org.json.JSONObject.quote(key)+","+org.json.JSONObject.quote(value)+")",null);});}
  @android.webkit.JavascriptInterface public void requestAsync(String key,String host,String token,String id,String state){hubExecutor.execute(()->reply(key,request(host,token,id,state)));}
  @android.webkit.JavascriptInterface public void wifiAsync(String key,String host,String token,String ssid,String pass){hubExecutor.execute(()->reply(key,wifi(host,token,ssid,pass)));}
+ @android.webkit.JavascriptInterface public void relayAsync(String key,String host,String token,String id,String gpio,String enabled){
+ hubExecutor.execute(()->reply(key,relay(host,token,id,gpio,enabled)));
+ }
+ private String relay(String host,String token,String id,String gpio,String enabled){
+ java.net.HttpURLConnection c=null;
+ try{
+ if(!host.matches("(?i)(priva-hub\\.local|(?:[0-9]{1,3}\\.){3}[0-9]{1,3})"))throw new Exception("Invalid hub address");
+ if(!java.net.InetAddress.getByName(host).isSiteLocalAddress())throw new Exception("Use a private LAN IP");
+ boolean write=!id.isEmpty();
+ if(write && (!id.matches("relay-[0-9a-f]{12}")||!gpio.matches("[0-9]{1,2}")||!enabled.matches("[01]")))throw new Exception("Invalid relay configuration");
+ c=(java.net.HttpURLConnection)new java.net.URL("http://"+host+"/api/v2/relay/"+(write?"config":"status")).openConnection();
+ c.setInstanceFollowRedirects(false);c.setConnectTimeout(2500);c.setReadTimeout(2500);c.setRequestProperty("Authorization","Bearer "+token);
+ if(write){c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/x-www-form-urlencoded");try(java.io.OutputStream o=c.getOutputStream()){o.write(("id="+id+"&gpio="+gpio+"&enabled="+enabled).getBytes("UTF-8"));}}
+ int code=c.getResponseCode();if(code!=(write?202:200))throw new Exception("Hub HTTP "+code);
+ try(java.io.InputStream in=c.getInputStream();java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream()){byte[] b=new byte[2048];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>65536)throw new Exception("Response too large");}return out.toString("UTF-8");}
+ }catch(Exception e){return new org.json.JSONObject(java.util.Collections.singletonMap("error",String.valueOf(e.getMessage()))).toString();}
+ finally{if(c!=null)c.disconnect();}
+ }
  @android.webkit.JavascriptInterface public String wifi(String host,String token,String ssid,String pass){
  java.net.HttpURLConnection c=null;
  try{
