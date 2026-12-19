@@ -17,7 +17,18 @@ public class MainActivity extends Activity {
  @Override public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request){return true;}
  });
  web.addJavascriptInterface(new HubBridge(), "PrivaHub");
+ // Keep the existing navigation-bar layout; protect only the top edge.
+ final int baseTop = web.getPaddingTop();
+ web.setOnApplyWindowInsetsListener((view, insets) -> {
+     int top = insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout()).top;
+     int[] location = new int[2];
+     view.getLocationInWindow(location);
+     int padding = baseTop + Math.max(0, top - location[1]);
+     view.setPadding(view.getPaddingLeft(), padding, view.getPaddingRight(), view.getPaddingBottom());
+     return insets;
+ });
  setContentView(web);
+ web.requestApplyInsets();
  web.loadUrl("file:///android_asset/index.html");
  }
  private WebView hubWeb;
