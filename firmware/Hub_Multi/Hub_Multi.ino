@@ -102,11 +102,30 @@ WiFiClientSecure cloudTLS;
 PubSubClient mqtt(cloudTLS);
 String cloudBase, cloudPass;
 unsigned long cloudRetry=0, cloudReport=0;
+
+void cloudCommand(char* topic, byte* payload, unsigned int len){
+ String prefix=cloudBase+"/control/";
+ String t(topic); if(!t.startsWith(prefix)||len!=1||(payload[0]!='0'&&payload[0]!='1'))return;
+ String id=t.substring(prefix.length());int i=findNode(id);
+ if(i<0||nodes[i].dynamic||millis()-nodes[i].seen>=30000UL)return;
+ for(int k=0;k<reportCount;k++)if(id==reports[k].node+"-g"+String(reports[k].gpio)&&!reports[k].enabled)return;
+ nodes[i].desired=payload[0]=='1';nodes[i].queued=millis();nodes[i].pending=nodes[i].state!=nodes[i].desired;
+}
+void cloudStates(){
+ for(int i=0;i<count;i++){
+ if(nodes[i].dynamic)continue;
+ bool online=millis()-nodes[i].seen<30000UL;
+ for(int k=0;k<reportCount;k++)if(nodes[i].id==reports[k].node+"-g"+String(reports[k].gpio)&&!reports[k].enabled)online=false;
+ String topic=cloudBase+"/state/"+nodes[i].id;
+ mqtt.publish(topic.c_str(),online?(nodes[i].state?"1":"0"):"offline",true);
+ }
+}
+
 void cloudSetup(){
  cloudPass=prefs.getString("mqttpass");
  cloudBase="priva/"+WiFi.macAddress();cloudBase.replace(":","");
  cloudTLS.setCACert(cloudCA);cloudTLS.setHandshakeTimeout(3);
- mqtt.setServer(cloudHost,8883);mqtt.setSocketTimeout(3);mqtt.setBufferSize(512);
+ mqtt.setCallback(cloudCommand);mqtt.setServer(cloudHost,8883);mqtt.setSocketTimeout(3);mqtt.setBufferSize(512);
  configTime(0,0,"pool.ntp.org","time.google.com");
 }
 void cloudTick(){
@@ -115,11 +134,12 @@ void cloudTick(){
   if(millis()-cloudRetry<15000UL)return;
   cloudRetry=millis();
   if(!mqtt.connect(cloudBase.c_str(),"priva_hub",cloudPass.c_str(),(cloudBase+"/availability").c_str(),1,true,"offline"))return;
+  mqtt.subscribe((cloudBase+"/control/+").c_str(),0);
   mqtt.publish((cloudBase+"/availability").c_str(),"online",true);
  }
  mqtt.loop();
  if(millis()-cloudReport>=15000UL){
-  cloudReport=millis();
+  cloudReport=millis();cloudStates();
   mqtt.publish((cloudBase+"/availability").c_str(),"online",true);
  }
 }
@@ -202,6 +222,13 @@ void setup(){
  if(events && esp_now_init()==ESP_OK)esp_now_register_recv_cb(rx);
  cloudSetup();
  server.on("/api/v2/cloud",HTTP_GET,[](){if(!authorized())return;server.send(200,"text/plain",cloudBase);});
+ server.on("/api/v2/cloud",HTTP_POST,[](){
+ if(!authorized())return;
+ String p=server.arg("password");
+ if(p.length()<12||p.length()>128){server.send(400);return;}
+ prefs.putString("mqttpass",p);
+ server.send(202,"text/plain","saved; restarting");restartAt=millis()+1500;
+ });
  server.begin();
 }
 void loop(){server.handleClient();if(events)processRadio();cloudTick();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
