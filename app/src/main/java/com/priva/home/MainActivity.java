@@ -9,6 +9,7 @@ public class MainActivity extends Activity {
  @Override public void onCreate(Bundle state) {
  super.onCreate(state);
  WebView web = new WebView(this);
+ hubWeb=web;
  web.setBackgroundColor(0xff101012);
  web.getSettings().setJavaScriptEnabled(true);
  web.getSettings().setDomStorageEnabled(true);
@@ -19,7 +20,13 @@ public class MainActivity extends Activity {
  setContentView(web);
  web.loadUrl("file:///android_asset/index.html");
  }
+ private WebView hubWeb;
+ private final java.util.concurrent.ExecutorService hubExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
+ @Override protected void onDestroy(){hubExecutor.shutdownNow();super.onDestroy();}
  public class HubBridge {
+ private void reply(String key,String value){runOnUiThread(()->{if(!isDestroyed())hubWeb.evaluateJavascript("window.hubReply("+org.json.JSONObject.quote(key)+","+org.json.JSONObject.quote(value)+")",null);});}
+ @android.webkit.JavascriptInterface public void requestAsync(String key,String host,String token,String id,String state){hubExecutor.execute(()->reply(key,request(host,token,id,state)));}
+ @android.webkit.JavascriptInterface public void wifiAsync(String key,String host,String token,String ssid,String pass){hubExecutor.execute(()->reply(key,wifi(host,token,ssid,pass)));}
  @android.webkit.JavascriptInterface public String wifi(String host,String token,String ssid,String pass){
  java.net.HttpURLConnection c=null;
  try{
