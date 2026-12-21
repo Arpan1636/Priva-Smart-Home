@@ -32,14 +32,42 @@ public class MainActivity extends Activity {
  web.loadUrl("file:///android_asset/index.html");
  }
  private WebView hubWeb;
+ private final RemoteHub remote=new RemoteHub();
+ private String remoteId="", remoteUser="", remotePassword="", remoteHost="", remoteToken="";
+ private long remoteRetry=0;
+ private boolean remoteRoute=false;
  private final java.util.concurrent.ExecutorService hubExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
- @Override protected void onDestroy(){hubExecutor.shutdownNow();super.onDestroy();}
+ @Override protected void onDestroy(){hubExecutor.execute(()->remote.close());hubExecutor.shutdown();super.onDestroy();}
  public class HubBridge {
  private void reply(String key,String value){runOnUiThread(()->{if(!isDestroyed())hubWeb.evaluateJavascript("window.hubReply("+org.json.JSONObject.quote(key)+","+org.json.JSONObject.quote(value)+")",null);});}
- @android.webkit.JavascriptInterface public void requestAsync(String key,String host,String token,String id,String state){hubExecutor.execute(()->reply(key,request(host,token,id,state)));}
+ @android.webkit.JavascriptInterface public void requestAsync(String key,String host,String token,String id,String state){hubExecutor.execute(()->reply(key,routedRequest(host,token,id,state)));}
  @android.webkit.JavascriptInterface public void wifiAsync(String key,String host,String token,String ssid,String pass){hubExecutor.execute(()->reply(key,wifi(host,token,ssid,pass)));}
  @android.webkit.JavascriptInterface public void relayAsync(String key,String host,String token,String id,String gpio,String enabled){
  hubExecutor.execute(()->reply(key,relay(host,token,id,gpio,enabled)));
+ }
+ @android.webkit.JavascriptInterface public void cloudAsync(String key,String host,String token,String hubId,String username,String password){
+ hubExecutor.execute(()->{try{
+ if(token.length()<16||!hubId.matches("[A-Fa-f0-9]{12}")||username.isEmpty()||password.isEmpty())throw new Exception("Invalid cloud settings");
+ remote.close();remoteHost=host;remoteToken=token;remoteId=hubId;remoteUser=username;remotePassword=password;remoteRetry=0;remoteRoute=false;
+ reply(key,"{\"accepted\":true}");
+ }catch(Exception e){reply(key,new org.json.JSONObject(java.util.Collections.singletonMap("error",String.valueOf(e.getMessage()))).toString());}});
+ }
+ @android.webkit.JavascriptInterface public void cloudClearAsync(String key){hubExecutor.execute(()->{remote.close();remoteId="";remoteUser="";remotePassword="";remoteHost="";remoteToken="";remoteRoute=false;reply(key,"{\"accepted\":true}");});}
+ private String routedRequest(String host,String token,String id,String state){
+ boolean configured=!remoteId.isEmpty()&&host.equals(remoteHost)&&token.equals(remoteToken);
+ if(!id.isEmpty()){
+  if(!remoteRoute||!configured)return request(host,token,id,state);
+  try{remote.control(id,state);return "{\"accepted\":true}";}catch(Exception e){return "{\"error\":\"Remote command failed\"}";}
+ }
+ String local=request(host,token,id,state);
+ if(local.startsWith("[")){remoteRoute=false;return local;}
+ if(!configured){remoteRoute=false;return local;}
+ try{
+ long now=android.os.SystemClock.elapsedRealtime();
+ if(!remote.connected()&&(remoteRetry==0||now-remoteRetry>=15000)){remoteRetry=now;remote.connect(remoteId,remoteUser,remotePassword);}
+ if(remote.online()){remoteRoute=true;return remote.snapshot().toString();}
+ }catch(Exception ignored){}
+ remoteRoute=false;return "{\"error\":\"Waiting for cloud heartbeat\"}";
  }
  private String relay(String host,String token,String id,String gpio,String enabled){
  java.net.HttpURLConnection c=null;
