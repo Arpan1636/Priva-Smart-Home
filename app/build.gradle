@@ -1,6 +1,6 @@
 plugins { id 'com.android.application' }
 android { namespace 'com.priva.home'; compileSdk 35
- defaultConfig { applicationId 'com.priva.home'; minSdk 30; targetSdk 35; versionCode 6; versionName "1.6" }
+ defaultConfig { applicationId 'com.priva.home'; minSdk 30; targetSdk 35; versionCode 7; versionName "1.7" }
 }
 
 dependencies { implementation "org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5" }
