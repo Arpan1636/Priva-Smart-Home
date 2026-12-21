@@ -32,12 +32,12 @@ public class MainActivity extends Activity {
  web.loadUrl("file:///android_asset/index.html");
  }
  private WebView hubWeb;
- private final RemoteHub remote=new RemoteHub();
+ private final RemoteHub remote=RemoteService.remote;
  private String remoteId="", remoteUser="", remotePassword="", remoteHost="", remoteToken="";
  private long remoteRetry=0;
  private boolean remoteRoute=false;
  private final java.util.concurrent.ExecutorService hubExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
- @Override protected void onDestroy(){hubExecutor.execute(()->remote.close());hubExecutor.shutdown();super.onDestroy();}
+ @Override protected void onDestroy(){hubExecutor.shutdown();super.onDestroy();}
  public class HubBridge {
  private void reply(String key,String value){runOnUiThread(()->{if(!isDestroyed())hubWeb.evaluateJavascript("window.hubReply("+org.json.JSONObject.quote(key)+","+org.json.JSONObject.quote(value)+")",null);});}
  @android.webkit.JavascriptInterface public void requestAsync(String key,String host,String token,String id,String state){hubExecutor.execute(()->reply(key,routedRequest(host,token,id,state)));}
@@ -48,13 +48,15 @@ public class MainActivity extends Activity {
  @android.webkit.JavascriptInterface public void cloudAsync(String key,String host,String token,String hubId,String username,String password){
  hubExecutor.execute(()->{try{
  if(token.length()<16||!hubId.matches("[A-Fa-f0-9]{12}")||username.isEmpty()||password.isEmpty())throw new Exception("Invalid cloud settings");
- remote.close();remoteHost=host;remoteToken=token;remoteId=hubId;remoteUser=username;remotePassword=password;remoteRetry=0;remoteRoute=false;
+ synchronized(remote){RemoteService.id="";remote.close();}remoteHost=host;remoteToken=token;remoteId=hubId;remoteUser=username;remotePassword=password;remoteRetry=0;remoteRoute=false;
  remoteRetry=android.os.SystemClock.elapsedRealtime();
  remote.connect(remoteId,remoteUser,remotePassword);
+ synchronized(remote){RemoteService.user=remoteUser;RemoteService.pass=remotePassword;RemoteService.id=remoteId;}
+ runOnUiThread(()->{try{startForegroundService(new android.content.Intent(MainActivity.this,RemoteService.class));}catch(Exception e){android.util.Log.w("PrivaRemote","Service start failed",e);}});
  reply(key,"{\"accepted\":true}");
  }catch(Exception e){reply(key,new org.json.JSONObject(java.util.Collections.singletonMap("error",String.valueOf(e.getMessage()))).toString());}});
  }
- @android.webkit.JavascriptInterface public void cloudClearAsync(String key){hubExecutor.execute(()->{remote.close();remoteId="";remoteUser="";remotePassword="";remoteHost="";remoteToken="";remoteRoute=false;reply(key,"{\"accepted\":true}");});}
+ @android.webkit.JavascriptInterface public void cloudClearAsync(String key){hubExecutor.execute(()->{synchronized(remote){RemoteService.id="";RemoteService.user="";RemoteService.pass="";remote.close();}stopService(new android.content.Intent(MainActivity.this,RemoteService.class));remoteId="";remoteUser="";remotePassword="";remoteHost="";remoteToken="";remoteRoute=false;reply(key,"{\"accepted\":true}");});}
  private String routedRequest(String host,String token,String id,String state){
  boolean configured=!remoteId.isEmpty()&&host.equals(remoteHost)&&token.equals(remoteToken);
  if(!id.isEmpty()){
