@@ -245,6 +245,7 @@ void setup(){
  if(events && esp_now_init()==ESP_OK)esp_now_register_recv_cb(rx);
  cloudSetup();
  printHubDiagnostics();
+ Serial.println("USB setup: SETMQTT <password> (newline)");
  server.on("/api/v2/cloud",HTTP_GET,[](){if(!authorized())return;server.send(200,"text/plain",cloudBase);});
  server.on("/api/v2/cloud",HTTP_POST,[](){
  if(!authorized())return;
@@ -255,4 +256,26 @@ void setup(){
  });
  server.begin();
 }
-void loop(){server.handleClient();if(events)processRadio();cloudTick();diagnosticsTick();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
+void mqttSerialProvision(){
+ static String line;
+ static bool overflow=false;
+ while(Serial.available()){
+  char ch=(char)Serial.read();
+  if(ch=='\r')continue;
+  if(ch=='\n'){
+   if(!overflow && line.startsWith("SETMQTT ")){
+    String p=line.substring(8);
+    if(p.length()<12 || p.length()>128)Serial.println("MQTT password must be 12-128 characters.");
+    else if(prefs.putString("mqttpass",p)==p.length()){
+     Serial.println("MQTT password saved. Restarting.");
+     restartAt=millis()+1500;
+    }else Serial.println("MQTT password save failed.");
+   }else if(line.length() || overflow)Serial.println("Use SETMQTT followed by a space and your MQTT password.");
+   line="";overflow=false;
+  }else if(!overflow){
+   if(line.length()<136)line+=ch;
+   else{line="";overflow=true;}
+  }
+ }
+}
+void loop(){mqttSerialProvision();server.handleClient();if(events)processRadio();cloudTick();diagnosticsTick();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
