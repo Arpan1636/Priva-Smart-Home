@@ -43,6 +43,7 @@ final class RemoteHub implements AutoCloseable {
   client.connect(options);
   client.subscribe(new String[]{base+"/availability",base+"/state/+"},new int[]{1,0});
  }
+ synchronized boolean connected(){return client!=null&&client.isConnected();}
  synchronized boolean online(){return client!=null&&client.isConnected()&&heartbeat>0&&now()-heartbeat<40000;}
  synchronized JSONArray snapshot() throws JSONException {
   JSONArray result=new JSONArray();
