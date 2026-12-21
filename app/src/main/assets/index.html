@@ -74,9 +74,9 @@ if(d.act==='hub'||d.act==='add'){dialog('Hub connection',[['host','Hub IP or pri
 if(d.del!==undefined){alert('Nodes are discovered automatically. Disconnect the node to take it offline.');return}
 let x=devices[+(d.dial??d.edit)];if(!x)return;
 if(d.edit!==undefined){let name=prompt('Device name',x.name),room=prompt('Room',x.room);if(name&&room){let m=get('nodeMeta',{});m[x.id]={name,room};save('nodeMeta',m);Object.assign(x,{name,room});render();syncHub()}return}
-if(!hubOnline||!x.online||x.pending||busy)return;busy=true;try{let a=JSON.parse(await hubCall('request',hubConfig.host,hubConfig.token,x.id,x.on?'0':'1'));if(!a.accepted)throw Error(a.error||'Command rejected');x.pending=true;render()}catch(err){alert(err.message)}finally{busy=false;syncHub()}
+if(!hubOnline||!x.online||x.pending||busy)return;busy=true;const cfg=hubConfig,desired=!x.on;try{let a=JSON.parse(await hubCall('request',cfg.host,cfg.token,x.id,desired?'1':'0'));if(!a.accepted)throw Error(a.error||'Command rejected');x.pending=true;render();let confirmed=false;for(let n=0;n<12;n++){await new Promise(resolve=>setTimeout(resolve,350));if(cfg!==hubConfig||$('dash').classList.contains('hidden'))return;let rows=JSON.parse(await hubCall('request',cfg.host,cfg.token,'',''));if(!Array.isArray(rows))continue;let actual=rows.find(d=>d.id===x.id);if(actual&&actual.online===true&&actual.state===desired&&actual.pending!==true){x.on=desired;x.pending=false;confirmed=true;break}}if(!confirmed)throw Error('Relay confirmation timed out; refreshing actual state')}catch(err){alert(err.message)}finally{x.pending=false;busy=false;render();syncHub()}
 },true);
-setInterval(syncHub,2500);if(account&&!$('dash').classList.contains('hidden'))render();syncHub();
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)syncHub()});window.addEventListener("online",syncHub);setInterval(syncHub,2500);if(account&&!$('dash').classList.contains('hidden'))render();syncHub();
 </script><style>
 .login.lit.login-error .lamp{animation:loginRedLamp .6s ease-in-out 3}
 .login.lit.login-error .lamp:after{animation:loginRedBeam .6s ease-in-out 3}
