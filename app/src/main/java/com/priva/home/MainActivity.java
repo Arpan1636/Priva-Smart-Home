@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
  hubExecutor.execute(()->{try{
  if(token.length()<16||!hubId.matches("[A-Fa-f0-9]{12}")||username.isEmpty()||password.isEmpty())throw new Exception("Invalid cloud settings");
  remote.close();remoteHost=host;remoteToken=token;remoteId=hubId;remoteUser=username;remotePassword=password;remoteRetry=0;remoteRoute=false;
+ remoteRetry=android.os.SystemClock.elapsedRealtime();
+ remote.connect(remoteId,remoteUser,remotePassword);
  reply(key,"{\"accepted\":true}");
  }catch(Exception e){reply(key,new org.json.JSONObject(java.util.Collections.singletonMap("error",String.valueOf(e.getMessage()))).toString());}});
  }
@@ -66,7 +68,7 @@ public class MainActivity extends Activity {
  long now=android.os.SystemClock.elapsedRealtime();
  if(!remote.connected()&&(remoteRetry==0||now-remoteRetry>=15000)){remoteRetry=now;remote.connect(remoteId,remoteUser,remotePassword);}
  if(remote.online()){remoteRoute=true;return remote.snapshot().toString();}
- }catch(Exception ignored){}
+ }catch(Exception e){remoteRoute=false;return new org.json.JSONObject(java.util.Collections.singletonMap("error","MQTT connection failed: "+e.getClass().getSimpleName()+(e instanceof org.eclipse.paho.client.mqttv3.MqttException?" ("+((org.eclipse.paho.client.mqttv3.MqttException)e).getReasonCode()+")":""))).toString();}
  remoteRoute=false;return "{\"error\":\"Waiting for cloud heartbeat\"}";
  }
  private String relay(String host,String token,String id,String gpio,String enabled){
