@@ -128,6 +128,29 @@ void cloudSetup(){
  mqtt.setCallback(cloudCommand);mqtt.setServer(cloudHost,8883);mqtt.setSocketTimeout(3);mqtt.setBufferSize(512);
  configTime(0,0,"pool.ntp.org","time.google.com");
 }
+void printHubDiagnostics(){
+ Serial.println("\n--- PRIVA HUB ---");
+ String mac=WiFi.macAddress();mac.replace(":","");
+ Serial.print("Hub MAC: ");Serial.println(mac);
+ Serial.print("WiFi IP: ");Serial.println(WiFi.localIP());
+ Serial.print("WiFi connected: ");Serial.println(WiFi.status()==WL_CONNECTED?"YES":"NO");
+ Serial.print("MQTT broker: ");Serial.println(cloudHost);
+ Serial.println("MQTT port: 8883");
+ Serial.println("MQTT username: priva_hub");
+ Serial.print("MQTT Client ID: ");Serial.println(cloudBase);
+ Serial.print("MQTT password configured: ");Serial.println(cloudPass.length()?"YES":"NO");
+ Serial.print("Clock synchronized: ");Serial.println(time(nullptr)>=1700000000?"YES":"NO");
+ Serial.print("MQTT status: ");Serial.println(mqtt.connected()?"CONNECTED":"DISCONNECTED");
+ Serial.print("MQTT state code: ");Serial.println(mqtt.state());
+}
+void diagnosticsTick(){
+ static unsigned long last=0;
+ static bool previous=false;
+ bool connected=mqtt.connected();
+ if(connected!=previous || millis()-last>=15000UL){
+  previous=connected;last=millis();printHubDiagnostics();
+ }
+}
 void cloudTick(){
  if(!cloudPass.length() || WiFi.status()!=WL_CONNECTED || time(nullptr)<1700000000) return;
  if(!mqtt.connected()){
@@ -221,6 +244,7 @@ void setup(){
  events=xQueueCreate(32,sizeof(Event));
  if(events && esp_now_init()==ESP_OK)esp_now_register_recv_cb(rx);
  cloudSetup();
+ printHubDiagnostics();
  server.on("/api/v2/cloud",HTTP_GET,[](){if(!authorized())return;server.send(200,"text/plain",cloudBase);});
  server.on("/api/v2/cloud",HTTP_POST,[](){
  if(!authorized())return;
@@ -231,4 +255,4 @@ void setup(){
  });
  server.begin();
 }
-void loop(){server.handleClient();if(events)processRadio();cloudTick();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
+void loop(){server.handleClient();if(events)processRadio();cloudTick();diagnosticsTick();if(restartAt && (int32_t)(millis()-restartAt)>=0)ESP.restart();delay(2);}
