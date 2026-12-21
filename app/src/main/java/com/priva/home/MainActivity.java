@@ -35,6 +35,28 @@ public class MainActivity extends Activity {
  private final RemoteHub remote=RemoteService.remote;
  private String remoteId="", remoteUser="", remotePassword="", remoteHost="", remoteToken="";
  private long remoteRetry=0;
+ private android.content.SharedPreferences remotePrefs(){return getSharedPreferences("remote_secure",MODE_PRIVATE);}
+ private javax.crypto.SecretKey remoteKey() throws Exception {
+ java.security.KeyStore ks=java.security.KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+ if(!ks.containsAlias("priva_mqtt")){javax.crypto.KeyGenerator g=javax.crypto.KeyGenerator.getInstance("AES","AndroidKeyStore");g.init(new android.security.keystore.KeyGenParameterSpec.Builder("priva_mqtt",3).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());g.generateKey();}
+ return (javax.crypto.SecretKey)ks.getKey("priva_mqtt",null);
+ }
+ private void saveRemote() throws Exception {
+ org.json.JSONObject j=new org.json.JSONObject().put("host",remoteHost).put("token",remoteToken).put("id",remoteId).put("user",remoteUser).put("pass",remotePassword);
+ javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");c.init(javax.crypto.Cipher.ENCRYPT_MODE,remoteKey());
+ remotePrefs().edit().putString("iv",android.util.Base64.encodeToString(c.getIV(),2)).putString("data",android.util.Base64.encodeToString(c.doFinal(j.toString().getBytes("UTF-8")),2)).apply();
+ }
+ private void restoreRemote(String host,String token){
+ if(!remoteId.isEmpty())return;
+ try{String data=remotePrefs().getString("data","");if(data.isEmpty())return;
+ javax.crypto.Cipher c=javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");c.init(javax.crypto.Cipher.DECRYPT_MODE,remoteKey(),new javax.crypto.spec.GCMParameterSpec(128,android.util.Base64.decode(remotePrefs().getString("iv",""),2)));
+ org.json.JSONObject j=new org.json.JSONObject(new String(c.doFinal(android.util.Base64.decode(data,2)),"UTF-8"));
+ if(!token.equals(j.getString("token"))||!host.equals(j.getString("host")))return;
+ remoteHost=host;remoteToken=token;remoteId=j.getString("id");remoteUser=j.getString("user");remotePassword=j.getString("pass");
+ synchronized(remote){RemoteService.user=remoteUser;RemoteService.pass=remotePassword;RemoteService.id=remoteId;}
+ runOnUiThread(()->{try{startForegroundService(new android.content.Intent(this,RemoteService.class));}catch(Exception e){android.util.Log.w("PrivaRemote","Service restore failed",e);}});
+ }catch(Exception e){android.util.Log.w("PrivaRemote","Settings restore failed",e);}
+ }
  private boolean remoteRoute=false;
  private final java.util.concurrent.ExecutorService hubExecutor=java.util.concurrent.Executors.newSingleThreadExecutor();
  @Override protected void onDestroy(){hubExecutor.shutdown();super.onDestroy();}
@@ -51,18 +73,21 @@ public class MainActivity extends Activity {
  synchronized(remote){RemoteService.id="";remote.close();}remoteHost=host;remoteToken=token;remoteId=hubId;remoteUser=username;remotePassword=password;remoteRetry=0;remoteRoute=false;
  remoteRetry=android.os.SystemClock.elapsedRealtime();
  remote.connect(remoteId,remoteUser,remotePassword);
+ saveRemote();
  synchronized(remote){RemoteService.user=remoteUser;RemoteService.pass=remotePassword;RemoteService.id=remoteId;}
  runOnUiThread(()->{try{startForegroundService(new android.content.Intent(MainActivity.this,RemoteService.class));}catch(Exception e){android.util.Log.w("PrivaRemote","Service start failed",e);}});
  reply(key,"{\"accepted\":true}");
  }catch(Exception e){reply(key,new org.json.JSONObject(java.util.Collections.singletonMap("error",String.valueOf(e.getMessage()))).toString());}});
  }
- @android.webkit.JavascriptInterface public void cloudClearAsync(String key){hubExecutor.execute(()->{synchronized(remote){RemoteService.id="";RemoteService.user="";RemoteService.pass="";remote.close();}stopService(new android.content.Intent(MainActivity.this,RemoteService.class));remoteId="";remoteUser="";remotePassword="";remoteHost="";remoteToken="";remoteRoute=false;reply(key,"{\"accepted\":true}");});}
+ @android.webkit.JavascriptInterface public void cloudClearAsync(String key){hubExecutor.execute(()->{remotePrefs().edit().clear().apply();synchronized(remote){RemoteService.id="";RemoteService.user="";RemoteService.pass="";remote.close();}stopService(new android.content.Intent(MainActivity.this,RemoteService.class));remoteId="";remoteUser="";remotePassword="";remoteHost="";remoteToken="";remoteRoute=false;reply(key,"{\"accepted\":true}");});}
  private String routedRequest(String host,String token,String id,String state){
+ restoreRemote(host,token);
  boolean configured=!remoteId.isEmpty()&&host.equals(remoteHost)&&token.equals(remoteToken);
  if(!id.isEmpty()){
   if(!remoteRoute||!configured)return request(host,token,id,state);
   try{remote.control(id,state);return "{\"accepted\":true}";}catch(Exception e){return "{\"error\":\"Remote command failed\"}";}
  }
+ if(configured&&!remote.connected()){try{long t=android.os.SystemClock.elapsedRealtime();if(remoteRetry==0||t-remoteRetry>=10000){remoteRetry=t;remote.connect(remoteId,remoteUser,remotePassword);}}catch(Exception ignored){}}
  String local=request(host,token,id,state);
  if(local.startsWith("[")){remoteRoute=false;return local;}
  if(!configured){remoteRoute=false;return local;}
